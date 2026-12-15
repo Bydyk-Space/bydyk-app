@@ -8,6 +8,8 @@ use crate::error::Result;
 pub(crate) const DEVICE_ID: &str = "device_id";
 pub(crate) const RECOVERY_CODE_ACKNOWLEDGED: &str = "recovery_code_acknowledged";
 const THEME: &str = "theme";
+const HIDDEN_SCOPES: &str = "hidden_scopes";
+const DEFAULT_ZONE: &str = "default_zone";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -44,13 +46,27 @@ impl Theme {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
+    /// IANA zone name offered for a task's time when one is first set.
+    /// `None` leaves the zone empty, so the time follows the user.
+    pub default_zone: Option<String>,
 }
 
 pub fn load(conn: &Connection) -> Result<Settings> {
     let theme = get(conn, THEME)?
         .and_then(|text| Theme::parse(&text))
         .unwrap_or_default();
-    Ok(Settings { theme })
+    Ok(Settings {
+        theme,
+        default_zone: get(conn, DEFAULT_ZONE)?.filter(|zone| !zone.is_empty()),
+    })
+}
+
+/// Sets or clears the default time zone. The name must be a zone this system knows.
+pub fn set_default_zone(conn: &Connection, zone: Option<&str>) -> Result<()> {
+    if let Some(zone) = zone {
+        crate::dates::parse_zone(zone)?;
+    }
+    set(conn, DEFAULT_ZONE, zone.unwrap_or_default())
 }
 
 pub fn set_theme(conn: &Connection, theme: Theme) -> Result<()> {
@@ -74,4 +90,21 @@ pub(crate) fn set(conn: &Connection, key: &str, value: &str) -> Result<()> {
         params![key, value],
     )?;
     Ok(())
+}
+
+/// Scopes switched off in the upcoming list, as a JSON array of ids.
+pub(crate) fn hidden_scopes(conn: &Connection) -> Result<Vec<String>> {
+    Ok(get(conn, HIDDEN_SCOPES)?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
+pub(crate) fn set_scope_hidden(conn: &Connection, scope_id: &str, hidden: bool) -> Result<()> {
+    let mut ids = hidden_scopes(conn)?;
+    ids.retain(|id| id != scope_id);
+    if hidden {
+        ids.push(scope_id.to_string());
+    }
+    let text = serde_json::to_string(&ids).map_err(|e| crate::Error::Internal(e.to_string()))?;
+    set(conn, HIDDEN_SCOPES, &text)
 }

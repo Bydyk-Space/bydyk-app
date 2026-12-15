@@ -51,6 +51,14 @@ pub enum Error {
     #[error("could not get random bytes from the operating system: {0}")]
     Random(String),
 
+    #[error("that {0} no longer exists")]
+    NotFound(&'static str),
+
+    /// The user's input cannot be accepted. The message says why and is fit to show.
     #[error("{0}")]
     Invalid(String),
+
+    /// Something that should not happen: a bug or damaged data.
+    #[error("{0}")]
+    Internal(String),
 }

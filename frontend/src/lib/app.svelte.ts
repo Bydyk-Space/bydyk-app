@@ -9,8 +9,9 @@ import {
   type Scope,
   type Settings,
   type Status,
+  type Task,
   type Theme,
-} from "./bindings";
+} from "./bindings.ts";
 
 /** A failed command, carrying the stable code from Rust. */
 export class AppError extends Error {
@@ -25,7 +26,8 @@ export class AppError extends Error {
 
 type CommandResult<T> = { status: "ok"; data: T } | { status: "error"; error: CommandError };
 
-async function call<T>(result: Promise<CommandResult<T>>): Promise<T> {
+/** Unwraps a command result, turning a failure into a thrown `AppError`. */
+export async function call<T>(result: Promise<CommandResult<T>>): Promise<T> {
   const settled = await result;
   if (settled.status === "ok") return settled.data;
   throw new AppError(settled.error);
@@ -66,15 +68,31 @@ function applyTheme(theme: Theme) {
   }
 }
 
+/** A short message at the bottom of the window, optionally with an Undo action. */
+export type Toast = {
+  message: string;
+  kind: "info" | "error";
+  undo?: () => Promise<unknown>;
+};
+
+/** What the task dialog is doing: changing a task, or adding one that starts from these values. */
+export type TaskEditorState =
+  { mode: "edit"; task: Task } | { mode: "new"; scopeId: string | null; date: string | null };
+
 class App {
   /** `null` until the first status arrives. */
   status = $state<Status | null>(null);
   /** Set when the app cannot run at all; shown instead of everything else. */
   fatal = $state<string | null>(null);
   scopes = $state<Scope[]>([]);
-  settings = $state<Settings>({ theme: "system" });
+  settings = $state<Settings>({ theme: "system", defaultZone: null });
   /** Held only while the user has not yet confirmed saving it. */
   recoveryCode = $state<string | null>(null);
+  /** Goes up after every change to the data; views reload when it does. */
+  revision = $state(0);
+  toast = $state<Toast | null>(null);
+  /** Set while the task dialog is open. */
+  taskEditor = $state<TaskEditorState | null>(null);
 
   async load() {
     if (!("__TAURI_INTERNALS__" in window)) {
@@ -114,6 +132,26 @@ class App {
   async setTheme(theme: Theme) {
     this.settings = await call(commands.setTheme(theme));
     applyTheme(this.settings.theme);
+  }
+
+  /** Sets the zone offered for a task's time, or clears it with null. */
+  async setDefaultZone(zone: string | null) {
+    this.settings = await call(commands.setDefaultZone(zone));
+  }
+
+  /** Reloads the scope list and tells every view to reload its data. */
+  async refresh() {
+    if (this.status?.state !== "ready") return;
+    this.scopes = await call(commands.listScopes());
+    this.revision += 1;
+  }
+
+  notify(message: string, undo?: () => Promise<unknown>) {
+    this.toast = { message, kind: "info", undo };
+  }
+
+  fail(error: unknown) {
+    this.toast = { message: describeError(error), kind: "error" };
   }
 
   /** Takes a new status and, once ready, loads what the shell shows. */

@@ -37,7 +37,7 @@ impl Hlc {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        let invalid = || Error::Invalid(format!("not a valid clock stamp: {text:?}"));
+        let invalid = || Error::Internal(format!("not a valid clock stamp: {text:?}"));
         let mut parts = text.splitn(3, '-');
         let (Some(millis), Some(counter), Some(device)) =
             (parts.next(), parts.next(), parts.next())
@@ -97,7 +97,9 @@ impl Clock {
     pub fn new(device: impl Into<String>, latest: Option<&Hlc>) -> Result<Self> {
         let device = device.into();
         if !is_device_id(&device) {
-            return Err(Error::Invalid(format!("not a valid device id: {device:?}")));
+            return Err(Error::Internal(format!(
+                "not a valid device id: {device:?}"
+            )));
         }
         Ok(Self {
             device,

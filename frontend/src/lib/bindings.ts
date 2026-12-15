@@ -31,9 +31,48 @@ export const commands = {
 	saveRecoveryCode: (options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("save_recovery_code", undefined, options)),
 	/** Records that the user has saved the recovery code. */
 	acknowledgeRecoveryCode: (options?: InvokeOptions) => typedError<Status, CommandError>(__TAURI_INVOKE("acknowledge_recovery_code", undefined, options)),
+	/**
+	 * Records an error that happened in the window, so it ends up in the log
+	 * file with everything else instead of vanishing with the webview console.
+	 */
+	reportFrontendError: (message: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("report_frontend_error", { message }, options),
+	/** Live scopes, the Inbox first, with their open-task counts. */
 	listScopes: (options?: InvokeOptions) => typedError<Scope[], CommandError>(__TAURI_INVOKE("list_scopes", undefined, options)),
+	/** Adds a scope at the end of the list. Returns its id. */
+	createScope: (name: string, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("create_scope", { name }, options)),
+	renameScope: (id: string, name: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("rename_scope", { id, name }, options)),
+	/** Moves a scope to sit just before `before`, or to the end when it is `null`. */
+	moveScope: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_scope", { id, before }, options)),
+	/** Deletes a scope and every task in it. Returns how many tasks went with it. */
+	deleteScope: (id: string, options?: InvokeOptions) => typedError<number, CommandError>(__TAURI_INVOKE("delete_scope", { id }, options)),
+	/** Brings back a deleted scope and the tasks deleted with it. */
+	restoreScope: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_scope", { id }, options)),
+	/** Switches a scope on or off in the upcoming list. */
+	setScopeVisible: (id: string, visible: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_scope_visible", { id, visible }, options)),
+	/** Overdue tasks, then today and the next seven days. */
+	upcoming: (options?: InvokeOptions) => typedError<Upcoming, CommandError>(__TAURI_INVOKE("upcoming", undefined, options)),
+	/** The tasks of one scope in manual order, open ones first. */
+	scopeTasks: (scopeId: string, includeCompleted: boolean, options?: InvokeOptions) => typedError<Task[], CommandError>(__TAURI_INVOKE("scope_tasks", { scopeId, includeCompleted }, options)),
+	createTask: (task: NewTask, options?: InvokeOptions) => typedError<Task, CommandError>(__TAURI_INVOKE("create_task", { task }, options)),
+	/** Saves the task editor's form. Only fields that changed are written. */
+	updateTask: (id: string, edit: TaskEdit, options?: InvokeOptions) => typedError<Task, CommandError>(__TAURI_INVOKE("update_task", { id, edit }, options)),
+	setTaskCompleted: (id: string, completed: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_task_completed", { id, completed }, options)),
+	/**
+	 * Moves a task to another day (`YYYY-MM-DD`) keeping its time, or clears
+	 * the due date when `date` is `null`.
+	 */
+	rescheduleTask: (id: string, date: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("reschedule_task", { id, date }, options)),
+	/** Moves a task to sit just before `before` in its scope, or to the end when it is `null`. */
+	moveTask: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_task", { id, before }, options)),
+	/** Moves a task to the Trash. */
+	deleteTask: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("delete_task", { id }, options)),
+	restoreTask: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_task", { id }, options)),
+	/** Deleted scopes and tasks that can still be restored. */
+	trash: (options?: InvokeOptions) => typedError<Trash, CommandError>(__TAURI_INVOKE("trash", undefined, options)),
 	getSettings: (options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("get_settings", undefined, options)),
 	setTheme: (theme: Theme, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_theme", { theme }, options)),
+	/** Sets the time zone offered for a task's time, or clears it with `null`. */
+	setDefaultZone: (zone: string | null, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_default_zone", { zone }, options)),
 };
 
 /** Built-in Tauri events */
@@ -79,21 +118,73 @@ export type CommandError = {
 	message: string,
 };
 
+export type Day = {
+	/**  `YYYY-MM-DD`. */
+	date: string,
+	tasks: Task[],
+};
+
+/**  When a task is due, as entered. */
+export type Due = {
+	/**  `YYYY-MM-DD`. */
+	date: string,
+	/**  `HH:MM`, 24-hour. */
+	time?: string | null,
+	/**
+	 *  IANA zone name the time is pinned to. Without one, the time means
+	 *  that time wherever the user happens to be.
+	 */
+	zone?: string | null,
+};
+
 export type ErrorCode = "locked" | "alreadySetUp" | "invalidRecoveryCode" | 
 /**  A valid recovery code or key, but for a different database. */
 "wrongKey" | "wrongPassphrase" | "passphraseRequired" | "passphraseTooShort" | "keychain" | "databaseTooNew" | 
+/**  The item was deleted or never existed; the view is probably stale. */
+"notFound" | 
+/**  The input was not accepted. The message says why and can be shown as is. */
+"invalid" | 
 /**  The app could not start; the message says why. */
 "startup" | "internal";
+
+/**  A due date converted to the user's current time zone. */
+export type LocalDue = {
+	/**  `YYYY-MM-DD`. */
+	date: string,
+	/**  `HH:MM`, 24-hour. */
+	time?: string | null,
+};
+
+/**  What is needed to add a task. */
+export type NewTask = {
+	title: string,
+	/**  Defaults to the Inbox. */
+	scopeId?: string | null,
+	due?: Due | null,
+	/**  `YYYY-MM-DD`. The task stays out of the upcoming list before this day. */
+	startDate?: string | null,
+	/**  Plain text. */
+	notes?: string | null,
+};
 
 export type Scope = {
 	id: string,
 	name: string,
-	/**  The built-in scope that receives tasks created without one. */
+	/**  The built-in scope that receives tasks created without one. It cannot be deleted. */
 	isInbox: boolean,
+	/**  Whether the scope is switched on in the upcoming list. */
+	visible: boolean,
+	/**  Tasks in the scope that are neither completed nor deleted. */
+	openTasks: number,
 };
 
 export type Settings = {
 	theme: Theme,
+	/**
+	 *  IANA zone name offered for a task's time when one is first set.
+	 *  `None` leaves the zone empty, so the time follows the user.
+	 */
+	defaultZone?: string | null,
 };
 
 export type Status = { state: "firstRun"; 
@@ -107,12 +198,76 @@ needsPassphrase: boolean } | { state: "ready";
 /**  Whether the user has confirmed they saved the recovery code. */
 recoveryCodeAcknowledged: boolean };
 
+export type Task = {
+	id: string,
+	scopeId: string,
+	title: string,
+	/**  Plain text. */
+	notes: string,
+	/**  When the task is due, as it was entered. */
+	due?: Due | null,
+	/**  The due date in the user's current time zone. */
+	localDue?: LocalDue | null,
+	/**  `YYYY-MM-DD`. The task stays out of the upcoming list before this day. */
+	startDate?: string | null,
+	completed: boolean,
+	/**  Open and past its due date or time. */
+	overdue: boolean,
+	/**  Open and not yet at its start date. */
+	deferred: boolean,
+};
+
+/**
+ *  Everything the task editor can change. The whole form is sent; only the
+ *  fields that differ from what is stored are written.
+ */
+export type TaskEdit = {
+	title: string,
+	notes: string,
+	scopeId: string,
+	due?: Due | null,
+	startDate?: string | null,
+};
+
 export type Theme = 
 /**  Follow the operating system. */
 "system" | "light" | "dark";
 
+export type Trash = {
+	scopes: TrashedScope[],
+	/**
+	 *  Tasks deleted on their own. Tasks deleted with their scope are counted
+	 *  on the scope and come back with it.
+	 */
+	tasks: TrashedTask[],
+};
+
+export type TrashedScope = {
+	id: string,
+	name: string,
+	/**  Tasks that were deleted with the scope. */
+	taskCount: number,
+	/**  Whole days until the content is erased. */
+	daysLeft: number,
+};
+
+export type TrashedTask = {
+	id: string,
+	title: string,
+	daysLeft: number,
+};
+
 /**  What the user has to provide to unlock. */
 export type Unlock = "passphrase" | "recoveryCode";
+
+/**  The rolling list: what is overdue, then today and the days after it. */
+export type Upcoming = {
+	/**  `YYYY-MM-DD` in the user's time zone. */
+	today: string,
+	overdue: Task[],
+	/**  Today first. Days with nothing due are included, empty. */
+	days: Day[],
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

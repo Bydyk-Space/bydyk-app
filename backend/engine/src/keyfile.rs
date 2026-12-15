@@ -93,11 +93,11 @@ impl KeyFile {
 
         let mut wrapping_key = derive(passphrase, &salt, self.params)?;
         let cipher = XChaCha20Poly1305::new_from_slice(&wrapping_key)
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+            .map_err(|e| Error::Internal(e.to_string()))?;
         wrapping_key.zeroize();
         let ciphertext = cipher
             .encrypt(&XNonce::from(nonce), key.as_bytes().as_slice())
-            .map_err(|e| Error::Invalid(format!("could not encrypt the key: {e}")))?;
+            .map_err(|e| Error::Internal(format!("could not encrypt the key: {e}")))?;
 
         let contents = Contents {
             version: FORMAT_VERSION,
@@ -108,7 +108,7 @@ impl KeyFile {
             ciphertext: to_hex(&ciphertext),
         };
         let json =
-            serde_json::to_string_pretty(&contents).map_err(|e| Error::Invalid(e.to_string()))?;
+            serde_json::to_string_pretty(&contents).map_err(|e| Error::Internal(e.to_string()))?;
 
         // Write beside the target and rename, so a crash cannot leave half a file.
         if let Some(parent) = self.path.parent() {
@@ -145,7 +145,7 @@ impl KeyFile {
         let mut wrapping_key =
             derive(passphrase, &salt, contents.params).map_err(|e| damaged(&e.to_string()))?;
         let cipher = XChaCha20Poly1305::new_from_slice(&wrapping_key)
-            .map_err(|e| Error::Invalid(e.to_string()))?;
+            .map_err(|e| Error::Internal(e.to_string()))?;
         wrapping_key.zeroize();
 
         // Authenticated decryption fails for a wrong passphrase and for a
@@ -183,12 +183,12 @@ fn derive(passphrase: &str, salt: &[u8], params: KdfParams) -> Result<[u8; KEY_L
         params.parallelism,
         Some(KEY_LEN),
     )
-    .map_err(|e| Error::Invalid(format!("bad key-derivation parameters: {e}")))?;
+    .map_err(|e| Error::Internal(format!("bad key-derivation parameters: {e}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut out = [0u8; KEY_LEN];
     argon2
         .hash_password_into(passphrase.as_bytes(), salt, &mut out)
-        .map_err(|e| Error::Invalid(format!("key derivation failed: {e}")))?;
+        .map_err(|e| Error::Internal(format!("key derivation failed: {e}")))?;
     Ok(out)
 }
 

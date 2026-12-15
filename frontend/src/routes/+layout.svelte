@@ -3,9 +3,12 @@
 
   import { onMount, type Snippet } from "svelte";
   import { app } from "#lib/app.svelte.ts";
+  import { commands } from "#lib/bindings.ts";
   import Card from "#lib/components/Card.svelte";
   import RecoveryCode from "#lib/components/RecoveryCode.svelte";
   import Sidebar from "#lib/components/Sidebar.svelte";
+  import TaskEditor from "#lib/components/TaskEditor.svelte";
+  import Toast from "#lib/components/Toast.svelte";
   import Unlock from "#lib/components/Unlock.svelte";
   import Welcome from "#lib/components/Welcome.svelte";
 
@@ -14,8 +17,29 @@
   // On narrow windows the sidebar is a drawer opened from the top bar.
   let drawerOpen = $state(false);
 
+  // "Today" moves on and deadlines pass while the window sits open.
+  const REFRESH_MS = 60_000;
+
+  function refresh() {
+    app.refresh().catch((error) => app.fail(error));
+  }
+
+  /** Sends an uncaught error to the log file; the webview console is not kept. */
+  function report(error: unknown) {
+    const text = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    commands.reportFrontendError(text).catch(() => {});
+  }
+
   onMount(() => {
+    window.addEventListener("error", (event) => report(event.error ?? event.message));
+    window.addEventListener("unhandledrejection", (event) => report(event.reason));
     void app.load();
+    const timer = setInterval(refresh, REFRESH_MS);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
   });
 </script>
 
@@ -63,6 +87,8 @@
       {@render children()}
     </main>
   </div>
+  <TaskEditor />
+  <Toast />
 {/if}
 
 <style>

@@ -27,10 +27,37 @@ pub struct TableSpec {
 
 /// Every synced table and its writable columns. Table and column names are
 /// placed into SQL text, so nothing outside this list is ever accepted.
-pub const SYNCED_TABLES: &[TableSpec] = &[TableSpec {
-    name: "scopes",
-    columns: &["name", "created_at", "deleted_at"],
-}];
+pub const SYNCED_TABLES: &[TableSpec] = &[
+    TableSpec {
+        name: "scopes",
+        columns: &[
+            "name",
+            "position",
+            "created_at",
+            "deleted_at",
+            "deletion_id",
+            "purged_at",
+        ],
+    },
+    TableSpec {
+        name: "tasks",
+        columns: &[
+            "scope_id",
+            "title",
+            "notes",
+            "due_date",
+            "due_time",
+            "due_zone",
+            "start_date",
+            "completed_at",
+            "position",
+            "created_at",
+            "deleted_at",
+            "deletion_id",
+            "purged_at",
+        ],
+    },
+];
 
 const DELETED_AT: &str = "deleted_at";
 
@@ -63,6 +90,11 @@ pub struct Writer<'a> {
 impl<'a> Writer<'a> {
     pub fn new(tx: &'a Transaction<'a>, clock: &'a mut Clock) -> Self {
         Self { tx, clock }
+    }
+
+    /// The transaction, for reading what the edits should be based on.
+    pub fn tx(&self) -> &Transaction<'a> {
+        self.tx
     }
 
     /// Sets fields on a row, creating the row if it does not exist yet.
@@ -154,12 +186,12 @@ fn checked_names(table: &str, column: &str) -> Result<(&'static str, &'static st
     let spec = SYNCED_TABLES
         .iter()
         .find(|spec| spec.name == table)
-        .ok_or_else(|| Error::Invalid(format!("{table:?} is not a synced table")))?;
+        .ok_or_else(|| Error::Internal(format!("{table:?} is not a synced table")))?;
     let column = spec
         .columns
         .iter()
         .find(|name| **name == column)
-        .ok_or_else(|| Error::Invalid(format!("{table}.{column} is not a synced column")))?;
+        .ok_or_else(|| Error::Internal(format!("{table}.{column} is not a synced column")))?;
     Ok((spec.name, column))
 }
 
@@ -173,11 +205,11 @@ fn to_sql_value(value: &Json) -> Result<SqlValue> {
             } else if let Some(real) = number.as_f64() {
                 Ok(SqlValue::Real(real))
             } else {
-                Err(Error::Invalid(format!("number out of range: {number}")))
+                Err(Error::Internal(format!("number out of range: {number}")))
             }
         }
         Json::String(text) => Ok(SqlValue::Text(text.clone())),
-        Json::Array(_) | Json::Object(_) => Err(Error::Invalid(
+        Json::Array(_) | Json::Object(_) => Err(Error::Internal(
             "a field value must be a single value, not a list or object".into(),
         )),
     }

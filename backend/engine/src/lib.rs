@@ -5,6 +5,7 @@
 //! [`keystore::KeyStore`] and a data directory, and drives a [`vault::Vault`].
 
 pub mod changes;
+pub mod dates;
 pub mod db;
 pub mod error;
 pub mod hlc;
@@ -13,9 +14,14 @@ pub mod keyfile;
 pub mod keys;
 pub mod keystore;
 pub mod migrations;
+mod order;
 pub mod recovery;
 pub mod scopes;
 pub mod settings;
+pub mod tasks;
+#[cfg(test)]
+mod testing;
+pub mod trash;
 pub mod vault;
 
 pub use error::{Error, Result};

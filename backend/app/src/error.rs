@@ -24,6 +24,10 @@ pub(crate) enum ErrorCode {
     PassphraseTooShort,
     Keychain,
     DatabaseTooNew,
+    /// The item was deleted or never existed; the view is probably stale.
+    NotFound,
+    /// The input was not accepted. The message says why and can be shown as is.
+    Invalid,
     /// The app could not start; the message says why.
     Startup,
     Internal,
@@ -50,12 +54,14 @@ impl From<Error> for CommandError {
             Error::PassphraseTooShort { .. } => ErrorCode::PassphraseTooShort,
             Error::KeyStore(_) => ErrorCode::Keychain,
             Error::DatabaseTooNew { .. } => ErrorCode::DatabaseTooNew,
+            Error::NotFound(_) => ErrorCode::NotFound,
+            Error::Invalid(_) => ErrorCode::Invalid,
             Error::Database(_)
             | Error::Io(_)
             | Error::EncryptionUnavailable
             | Error::KeyFileDamaged { .. }
             | Error::Random(_)
-            | Error::Invalid(_) => ErrorCode::Internal,
+            | Error::Internal(_) => ErrorCode::Internal,
         };
         if code == ErrorCode::Internal {
             log::error!("command failed: {error}");

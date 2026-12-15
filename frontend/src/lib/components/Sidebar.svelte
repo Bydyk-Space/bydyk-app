@@ -1,27 +1,18 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { app, describeError } from "#lib/app.svelte.ts";
-  import type { Theme } from "#lib/bindings.ts";
+  import { setScopeVisible } from "#lib/actions.ts";
+  import { app } from "#lib/app.svelte.ts";
+  import IconButton from "./IconButton.svelte";
+  import ScopeDialog from "./ScopeDialog.svelte";
+  import SettingsDialog from "./SettingsDialog.svelte";
 
   let { onnavigate }: { onnavigate?: () => void } = $props();
 
-  const themes: { value: Theme; label: string }[] = [
-    { value: "system", label: "Auto" },
-    { value: "light", label: "Light" },
-    { value: "dark", label: "Dark" },
-  ];
+  let addingScope = $state(false);
+  let showingSettings = $state(false);
 
-  let error = $state<string | null>(null);
-
-  async function chooseTheme(theme: Theme) {
-    error = null;
-    try {
-      await app.setTheme(theme);
-    } catch (e) {
-      error = describeError(e);
-    }
-  }
+  const current = (path: string) => (page.url.pathname === path ? "page" : undefined);
 </script>
 
 <nav class="sidebar" aria-label="Main">
@@ -29,45 +20,54 @@
 
   <ul>
     <li>
-      <a
-        href={resolve("/")}
-        aria-current={page.url.pathname === "/" ? "page" : undefined}
-        onclick={onnavigate}
-      >
+      <a class="link" href={resolve("/")} aria-current={current(resolve("/"))} onclick={onnavigate}>
         Upcoming
       </a>
     </li>
   </ul>
 
-  <h2>Scopes</h2>
+  <div class="heading">
+    <h2>Scopes</h2>
+    <IconButton icon="plus" label="Add scope" onclick={() => (addingScope = true)} />
+  </div>
   <ul>
     {#each app.scopes as scope (scope.id)}
-      <li><span class="scope">{scope.name}</span></li>
+      {@const href = resolve("/scope/[id]", { id: scope.id })}
+      <li class="scope">
+        <input
+          type="checkbox"
+          checked={scope.visible}
+          aria-label={`Show ${scope.name} in Upcoming`}
+          title="Show in Upcoming"
+          onchange={(event) => setScopeVisible(scope.id, event.currentTarget.checked)}
+        />
+        <a class="link" {href} aria-current={current(href)} onclick={onnavigate}>
+          <span class="name">{scope.name}</span>
+          {#if scope.openTasks > 0}
+            <span class="count" aria-label={`${scope.openTasks} open tasks`}>
+              {scope.openTasks}
+            </span>
+          {/if}
+        </a>
+      </li>
     {/each}
   </ul>
 
   <div class="footer">
-    <fieldset>
-      <legend>Theme</legend>
-      {#each themes as theme (theme.value)}
-        <label class:selected={app.settings.theme === theme.value}>
-          <input
-            class="visually-hidden"
-            type="radio"
-            name="theme"
-            value={theme.value}
-            checked={app.settings.theme === theme.value}
-            onchange={() => chooseTheme(theme.value)}
-          />
-          {theme.label}
-        </label>
-      {/each}
-    </fieldset>
-    {#if error}
-      <p class="error" role="alert">{error}</p>
-    {/if}
+    <a
+      class="link"
+      href={resolve("/trash")}
+      aria-current={current(resolve("/trash"))}
+      onclick={onnavigate}
+    >
+      Trash
+    </a>
+    <IconButton icon="gear" label="Settings" onclick={() => (showingSettings = true)} />
   </div>
 </nav>
+
+<ScopeDialog bind:open={addingScope} oncreated={onnavigate} />
+<SettingsDialog bind:open={showingSettings} />
 
 <style>
   .sidebar {
@@ -88,9 +88,15 @@
     font-size: 1.0625rem;
   }
 
-  h2 {
+  .heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     margin: 1rem 0 0.25rem;
-    padding: 0 0.5rem;
+    padding: 0 0.125rem 0 0.5rem;
+  }
+
+  h2 {
     color: var(--text-muted);
     font-size: 0.75rem;
     font-weight: 600;
@@ -106,66 +112,69 @@
     gap: 1px;
   }
 
-  a,
-  .scope {
-    display: block;
+  .link {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     padding: 0.375rem 0.5rem;
     border-radius: var(--radius-small);
     text-decoration: none;
   }
 
-  a:hover {
+  .link:hover {
     background: var(--border);
   }
 
-  a[aria-current="page"] {
+  .link[aria-current="page"] {
     background: var(--accent-soft);
     color: var(--accent);
     font-weight: 600;
   }
 
+  .scope {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding-left: 0.375rem;
+  }
+
+  .scope input {
+    flex: none;
+    width: 0.9375rem;
+    height: 0.9375rem;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  .scope .link {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .count {
+    flex: none;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+  }
+
   .footer {
     margin-top: auto;
     padding-top: 1rem;
-    display: grid;
-    gap: 0.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
   }
 
-  fieldset {
-    margin: 0;
-    padding: 0.1875rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.125rem;
-  }
-
-  legend {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  fieldset label {
-    padding: 0.25rem 0;
-    border-radius: 3px;
-    font-size: 0.8125rem;
-    text-align: center;
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  fieldset label.selected {
-    background: var(--surface);
-    color: var(--text);
-    font-weight: 600;
-  }
-
-  fieldset label:has(:focus-visible) {
-    outline: 2px solid var(--focus);
-    outline-offset: 1px;
+  .footer .link {
+    flex: 1;
   }
 </style>

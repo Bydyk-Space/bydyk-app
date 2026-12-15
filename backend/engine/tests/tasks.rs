@@ -1,0 +1,626 @@
+//! Scopes, tasks, the upcoming list and the Trash, driven through the vault.
+
+#![expect(clippy::expect_used, reason = "tests fail by panicking")]
+
+use engine::dates::{Due, Now};
+use engine::ids::INBOX_SCOPE_ID;
+use engine::keystore::MemoryKeyStore;
+use engine::tasks::{NewTask, Task, TaskEdit, Upcoming};
+use engine::{Error, Vault};
+
+/// A Monday morning in Kyiv (UTC+2).
+const NOW: &str = "2026-12-14T10:00:00+02:00[Europe/Kyiv]";
+
+fn at(moment: &str) -> Now {
+    Now::at(moment.parse().expect("a zoned date-time"))
+}
+
+fn vault() -> (tempfile::TempDir, Vault) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut vault = Vault::new(dir.path().join("data"), MemoryKeyStore::new());
+    vault.start().expect("start");
+    vault.create(None).expect("create");
+    vault.set_now(Some(at(NOW)));
+    (dir, vault)
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "call sites pass the result straight into an optional field"
+)]
+fn due(date: &str) -> Option<Due> {
+    Some(Due {
+        date: date.into(),
+        time: None,
+        zone: None,
+    })
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "call sites pass the result straight into an optional field"
+)]
+fn due_at(date: &str, time: &str, zone: Option<&str>) -> Option<Due> {
+    Some(Due {
+        date: date.into(),
+        time: Some(time.into()),
+        zone: zone.map(Into::into),
+    })
+}
+
+fn add(vault: &mut Vault, title: &str, scope: Option<&str>, due: Option<Due>) -> Task {
+    vault
+        .create_task(&NewTask {
+            title: title.into(),
+            scope_id: scope.map(Into::into),
+            due,
+            ..NewTask::default()
+        })
+        .expect("create task")
+}
+
+fn edit_of(task: &Task) -> TaskEdit {
+    TaskEdit {
+        title: task.title.clone(),
+        notes: task.notes.clone(),
+        scope_id: task.scope_id.clone(),
+        due: task.due.clone(),
+        start_date: task.start_date.clone(),
+    }
+}
+
+fn titles(tasks: &[Task]) -> Vec<&str> {
+    tasks.iter().map(|task| task.title.as_str()).collect()
+}
+
+fn day<'a>(upcoming: &'a Upcoming, date: &str) -> Vec<&'a str> {
+    upcoming
+        .days
+        .iter()
+        .find(|day| day.date == date)
+        .map(|day| titles(&day.tasks))
+        .expect("the day is in the list")
+}
+
+#[test]
+fn the_upcoming_list_groups_tasks_by_day() {
+    let (_dir, mut vault) = vault();
+    add(&mut vault, "last week", None, due("2026-12-07"));
+    add(&mut vault, "yesterday", None, due("2026-12-13"));
+    add(&mut vault, "today", None, due("2026-12-14"));
+    add(&mut vault, "tomorrow", None, due("2026-12-15"));
+    add(&mut vault, "in a week", None, due("2026-12-21"));
+    add(&mut vault, "in eight days", None, due("2026-12-22"));
+    add(&mut vault, "no date", None, None);
+    let done = add(&mut vault, "done", None, due("2026-12-14"));
+    vault.set_task_completed(&done.id, true).expect("complete");
+
+    let upcoming = vault.upcoming().expect("upcoming");
+    assert_eq!(upcoming.today, "2026-12-14");
+    assert_eq!(titles(&upcoming.overdue), ["last week", "yesterday"]);
+    assert_eq!(upcoming.days.len(), 8, "today and the seven days after it");
+    assert_eq!(day(&upcoming, "2026-12-14"), ["today"]);
+    assert_eq!(day(&upcoming, "2026-12-15"), ["tomorrow"]);
+    assert_eq!(day(&upcoming, "2026-12-16"), [] as [&str; 0]);
+    assert_eq!(day(&upcoming, "2026-12-21"), ["in a week"]);
+    assert!(upcoming.overdue.iter().all(|task| task.overdue));
+}
+
+#[test]
+fn a_day_lists_timed_tasks_first_then_untimed_by_scope_in_manual_order() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    let home = vault.create_scope("Home").expect("scope");
+    let today = "2026-12-14";
+
+    add(&mut vault, "home 1", Some(&home), due(today));
+    add(&mut vault, "work 1", Some(&work), due(today));
+    add(&mut vault, "inbox 1", None, due(today));
+    let work_2 = add(&mut vault, "work 2", Some(&work), due(today));
+    add(
+        &mut vault,
+        "home 15:00",
+        Some(&home),
+        due_at(today, "15:00", None),
+    );
+    add(
+        &mut vault,
+        "work 11:30",
+        Some(&work),
+        due_at(today, "11:30", None),
+    );
+    // Manual order within Work: "work 2" moves above "work 1".
+    vault.move_task(&work_2.id, None).expect("to the end first");
+    let first_in_work = vault.scope_tasks(&work, false).expect("tasks");
+    let top = first_in_work.first().expect("a task");
+    vault.move_task(&work_2.id, Some(&top.id)).expect("move up");
+
+    let upcoming = vault.upcoming().expect("upcoming");
+    assert_eq!(
+        day(&upcoming, today),
+        [
+            "work 11:30",
+            "home 15:00",
+            "inbox 1",
+            "work 2",
+            "work 1",
+            "home 1"
+        ]
+    );
+}
+
+#[test]
+fn a_timed_task_is_overdue_once_its_time_has_passed() {
+    let (_dir, mut vault) = vault();
+    let early = add(
+        &mut vault,
+        "09:00",
+        None,
+        due_at("2026-12-14", "09:00", None),
+    );
+    let late = add(
+        &mut vault,
+        "18:00",
+        None,
+        due_at("2026-12-14", "18:00", None),
+    );
+    assert!(early.overdue, "it is 10:00");
+    assert!(!late.overdue);
+
+    // Both still sit under today, not in the overdue section.
+    let upcoming = vault.upcoming().expect("upcoming");
+    assert_eq!(day(&upcoming, "2026-12-14"), ["09:00", "18:00"]);
+    assert_eq!(titles(&upcoming.overdue), [] as [&str; 0]);
+}
+
+#[test]
+fn a_deadline_pinned_to_another_zone_shows_in_local_time() {
+    let (_dir, mut vault) = vault();
+    // A CFP closing at 23:59 "anywhere on Earth" on the 14th...
+    let cfp = add(
+        &mut vault,
+        "Submit CFP",
+        None,
+        due_at("2026-12-14", "23:59", Some("Etc/GMT+12")),
+    );
+    // ...is 13:59 on the 15th for someone in Kyiv.
+    let local = cfp.local_due.expect("a due date");
+    assert_eq!(local.date, "2026-12-15");
+    assert_eq!(local.time.as_deref(), Some("13:59"));
+    assert_eq!(
+        cfp.due.expect("as entered").zone.as_deref(),
+        Some("Etc/GMT+12")
+    );
+
+    let upcoming = vault.upcoming().expect("upcoming");
+    assert_eq!(day(&upcoming, "2026-12-14"), [] as [&str; 0]);
+    assert_eq!(day(&upcoming, "2026-12-15"), ["Submit CFP"]);
+}
+
+#[test]
+fn a_deferred_task_stays_out_of_upcoming_until_its_start_date() {
+    let (_dir, mut vault) = vault();
+    let task = add(&mut vault, "later", None, due("2026-12-16"));
+    let mut edit = edit_of(&task);
+    edit.start_date = Some("2026-12-15".into());
+    let task = vault.update_task(&task.id, &edit).expect("update");
+    assert!(task.deferred);
+    assert_eq!(
+        day(&vault.upcoming().expect("upcoming"), "2026-12-16"),
+        [] as [&str; 0]
+    );
+
+    // It is still in its scope.
+    assert_eq!(
+        titles(&vault.scope_tasks(INBOX_SCOPE_ID, false).expect("tasks")),
+        ["later"]
+    );
+
+    vault.set_now(Some(at("2026-12-15T08:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(
+        day(&vault.upcoming().expect("upcoming"), "2026-12-16"),
+        ["later"]
+    );
+}
+
+#[test]
+fn switching_a_scope_off_removes_its_tasks_from_upcoming() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    add(&mut vault, "inbox task", None, due("2026-12-14"));
+    add(&mut vault, "work task", Some(&work), due("2026-12-14"));
+
+    vault.set_scope_visible(&work, false).expect("hide");
+    assert_eq!(
+        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
+        ["inbox task"]
+    );
+    let scopes = vault.scopes().expect("scopes");
+    assert_eq!(
+        scopes
+            .iter()
+            .map(|s| (s.name.as_str(), s.visible))
+            .collect::<Vec<_>>(),
+        [("Inbox", true), ("Work", false)]
+    );
+
+    vault.set_scope_visible(&work, true).expect("show");
+    assert_eq!(
+        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
+        ["inbox task", "work task"]
+    );
+}
+
+#[test]
+fn editing_changes_every_field_and_moving_scope_joins_the_end() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    add(&mut vault, "already in work", Some(&work), None);
+    let task = add(&mut vault, "draft", None, None);
+
+    let edited = vault
+        .update_task(
+            &task.id,
+            &TaskEdit {
+                title: "  Write abstract  ".into(),
+                notes: "Use the **2025** talk as a base.".into(),
+                scope_id: work.clone(),
+                due: due_at("2026-12-20", "17:00", Some("Europe/Kyiv")),
+                start_date: Some("2026-12-10".into()),
+            },
+        )
+        .expect("update");
+
+    assert_eq!(edited.title, "Write abstract", "titles are trimmed");
+    assert_eq!(edited.notes, "Use the **2025** talk as a base.");
+    assert_eq!(edited.scope_id, work);
+    assert_eq!(edited.start_date.as_deref(), Some("2026-12-10"));
+    assert_eq!(
+        edited.due,
+        due_at("2026-12-20", "17:00", Some("Europe/Kyiv"))
+    );
+    assert_eq!(
+        titles(&vault.scope_tasks(&work, false).expect("tasks")),
+        ["already in work", "Write abstract"]
+    );
+    assert_eq!(vault.scope_tasks(INBOX_SCOPE_ID, false).expect("tasks"), []);
+
+    // Clearing the due date clears the time and zone with it.
+    let mut edit = edit_of(&edited);
+    edit.due = None;
+    assert_eq!(
+        vault.update_task(&task.id, &edit).expect("update").due,
+        None
+    );
+}
+
+#[test]
+fn a_task_can_be_created_with_every_field_at_once() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    let task = vault
+        .create_task(&NewTask {
+            title: "Prepare slides".into(),
+            scope_id: Some(work.clone()),
+            due: due_at("2026-12-18", "09:00", None),
+            start_date: Some("2026-12-16".into()),
+            notes: Some("Reuse the *intro* from last year.".into()),
+        })
+        .expect("create");
+
+    assert_eq!(task.scope_id, work);
+    assert_eq!(task.due, due_at("2026-12-18", "09:00", None));
+    assert_eq!(task.start_date.as_deref(), Some("2026-12-16"));
+    assert_eq!(task.notes, "Reuse the *intro* from last year.");
+    assert!(task.deferred, "hidden until the 16th");
+
+    let bad_start = NewTask {
+        title: "x".into(),
+        start_date: Some("next week".into()),
+        ..NewTask::default()
+    };
+    assert!(vault.create_task(&bad_start).is_err());
+}
+
+#[test]
+fn invalid_input_is_refused_and_changes_nothing() {
+    let (_dir, mut vault) = vault();
+    let task = add(&mut vault, "real", None, due("2026-12-14"));
+    let new = |title: &str, scope: Option<&str>, due: Option<Due>| NewTask {
+        title: title.into(),
+        scope_id: scope.map(Into::into),
+        due,
+        ..NewTask::default()
+    };
+
+    assert!(vault.create_task(&new("   ", None, None)).is_err());
+    assert!(
+        vault
+            .create_task(&new("x", Some("no-such-scope"), None))
+            .is_err()
+    );
+    assert!(
+        vault
+            .create_task(&new("x", None, due("14/12/2026")))
+            .is_err()
+    );
+    assert!(
+        vault
+            .create_task(&new("x", None, due_at("2026-12-14", "25:00", None)))
+            .is_err()
+    );
+    let zone_without_time = Some(Due {
+        date: "2026-12-14".into(),
+        time: None,
+        zone: Some("Europe/Kyiv".into()),
+    });
+    assert!(
+        vault
+            .create_task(&new("x", None, zone_without_time))
+            .is_err()
+    );
+
+    let mut edit = edit_of(&task);
+    edit.title = String::new();
+    assert!(vault.update_task(&task.id, &edit).is_err());
+    assert!(vault.reschedule_task(&task.id, Some("soon")).is_err());
+    assert!(matches!(
+        vault.update_task("no-such-task", &edit_of(&task)),
+        Err(Error::NotFound("task"))
+    ));
+
+    assert_eq!(
+        titles(&vault.scope_tasks(INBOX_SCOPE_ID, true).expect("tasks")),
+        ["real"]
+    );
+}
+
+#[test]
+fn tasks_can_be_reordered_within_their_scope() {
+    let (_dir, mut vault) = vault();
+    let a = add(&mut vault, "a", None, None);
+    let b = add(&mut vault, "b", None, None);
+    let c = add(&mut vault, "c", None, None);
+    let order = |vault: &Vault| -> Vec<String> {
+        vault
+            .scope_tasks(INBOX_SCOPE_ID, false)
+            .expect("tasks")
+            .into_iter()
+            .map(|task| task.title)
+            .collect()
+    };
+    assert_eq!(order(&vault), ["a", "b", "c"]);
+
+    vault.move_task(&c.id, Some(&a.id)).expect("c before a");
+    assert_eq!(order(&vault), ["c", "a", "b"]);
+    vault.move_task(&c.id, None).expect("c to the end");
+    assert_eq!(order(&vault), ["a", "b", "c"]);
+    vault.move_task(&a.id, Some(&c.id)).expect("a before c");
+    assert_eq!(order(&vault), ["b", "a", "c"]);
+    vault.move_task(&b.id, Some(&b.id)).expect("onto itself");
+    assert_eq!(
+        order(&vault),
+        ["a", "c", "b"],
+        "an unknown target means the end"
+    );
+}
+
+#[test]
+fn rescheduling_keeps_the_time_and_zone() {
+    let (_dir, mut vault) = vault();
+    let task = add(
+        &mut vault,
+        "call",
+        None,
+        due_at("2026-12-14", "16:00", Some("Europe/Kyiv")),
+    );
+    vault
+        .reschedule_task(&task.id, Some("2026-12-17"))
+        .expect("reschedule");
+    assert_eq!(
+        vault.task(&task.id).expect("task").due,
+        due_at("2026-12-17", "16:00", Some("Europe/Kyiv"))
+    );
+
+    vault.reschedule_task(&task.id, None).expect("clear");
+    assert_eq!(vault.task(&task.id).expect("task").due, None);
+}
+
+#[test]
+fn completing_hides_a_task_and_can_be_undone() {
+    let (_dir, mut vault) = vault();
+    let task = add(&mut vault, "pay invoice", None, due("2026-12-14"));
+
+    vault.set_task_completed(&task.id, true).expect("complete");
+    assert_eq!(vault.scope_tasks(INBOX_SCOPE_ID, false).expect("tasks"), []);
+    let all = vault.scope_tasks(INBOX_SCOPE_ID, true).expect("tasks");
+    assert!(all.first().expect("a task").completed);
+    assert_eq!(
+        vault
+            .scopes()
+            .expect("scopes")
+            .first()
+            .expect("inbox")
+            .open_tasks,
+        0
+    );
+
+    vault.set_task_completed(&task.id, false).expect("reopen");
+    assert_eq!(
+        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
+        ["pay invoice"]
+    );
+    assert_eq!(
+        vault
+            .scopes()
+            .expect("scopes")
+            .first()
+            .expect("inbox")
+            .open_tasks,
+        1
+    );
+}
+
+#[test]
+fn a_deleted_task_goes_to_the_trash_and_can_be_restored() {
+    let (_dir, mut vault) = vault();
+    let task = add(&mut vault, "old idea", None, due("2026-12-14"));
+
+    vault.delete_task(&task.id).expect("delete");
+    assert_eq!(
+        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
+        [] as [&str; 0]
+    );
+    assert!(matches!(vault.task(&task.id), Err(Error::NotFound("task"))));
+    let trash = vault.trash().expect("trash");
+    assert_eq!(trash.tasks.len(), 1);
+    let trashed = trash.tasks.first().expect("one");
+    assert_eq!(
+        (trashed.title.as_str(), trashed.days_left),
+        ("old idea", 30)
+    );
+
+    vault.restore_task(&task.id).expect("restore");
+    assert_eq!(vault.task(&task.id).expect("task").title, "old idea");
+    assert_eq!(vault.trash().expect("trash").tasks, []);
+    assert!(matches!(
+        vault.restore_task(&task.id),
+        Err(Error::NotFound("task"))
+    ));
+}
+
+#[test]
+fn deleting_a_scope_takes_its_tasks_and_restoring_brings_back_exactly_those() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    add(&mut vault, "keep 1", Some(&work), None);
+    add(&mut vault, "keep 2", Some(&work), due("2026-12-14"));
+    let earlier = add(&mut vault, "deleted earlier", Some(&work), None);
+    vault.delete_task(&earlier.id).expect("delete one first");
+
+    assert_eq!(vault.delete_scope(&work).expect("delete scope"), 2);
+    assert_eq!(
+        vault
+            .scopes()
+            .expect("scopes")
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Inbox"]
+    );
+    assert_eq!(
+        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
+        [] as [&str; 0]
+    );
+
+    // The Trash shows the scope once, with its task count, and the task that
+    // was deleted on its own separately.
+    let trash = vault.trash().expect("trash");
+    let scope = trash.scopes.first().expect("the scope");
+    assert_eq!((scope.name.as_str(), scope.task_count), ("Work", 2));
+    assert_eq!(
+        trash
+            .tasks
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect::<Vec<_>>(),
+        ["deleted earlier"]
+    );
+
+    vault.restore_scope(&work).expect("restore scope");
+    assert_eq!(
+        titles(&vault.scope_tasks(&work, false).expect("tasks")),
+        ["keep 1", "keep 2"]
+    );
+    assert_eq!(
+        vault
+            .trash()
+            .expect("trash")
+            .tasks
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect::<Vec<_>>(),
+        ["deleted earlier"],
+        "a task deleted before the scope stays deleted"
+    );
+}
+
+#[test]
+fn restoring_a_task_whose_scope_is_gone_puts_it_in_the_inbox() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    let task = add(&mut vault, "orphan", Some(&work), None);
+    vault.delete_task(&task.id).expect("delete task");
+    vault.delete_scope(&work).expect("delete scope");
+
+    vault.restore_task(&task.id).expect("restore");
+    assert_eq!(vault.task(&task.id).expect("task").scope_id, INBOX_SCOPE_ID);
+}
+
+#[test]
+fn scopes_are_named_ordered_and_the_inbox_is_protected() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("  Work ").expect("scope");
+    let home = vault.create_scope("Home").expect("scope");
+    let talks = vault.create_scope("Speaking").expect("scope");
+    let names = |vault: &Vault| -> Vec<String> {
+        vault
+            .scopes()
+            .expect("scopes")
+            .into_iter()
+            .map(|s| s.name)
+            .collect()
+    };
+    assert_eq!(names(&vault), ["Inbox", "Work", "Home", "Speaking"]);
+
+    vault.move_scope(&talks, Some(&work)).expect("move");
+    assert_eq!(names(&vault), ["Inbox", "Speaking", "Work", "Home"]);
+    vault.move_scope(&talks, None).expect("to the end");
+    assert_eq!(names(&vault), ["Inbox", "Work", "Home", "Speaking"]);
+
+    vault.rename_scope(&home, "Personal").expect("rename");
+    vault
+        .rename_scope(INBOX_SCOPE_ID, "In tray")
+        .expect("the Inbox can be renamed");
+    assert_eq!(names(&vault), ["In tray", "Work", "Personal", "Speaking"]);
+
+    assert!(vault.create_scope("   ").is_err());
+    assert!(vault.rename_scope(&home, "").is_err());
+    assert!(vault.delete_scope(INBOX_SCOPE_ID).is_err());
+    assert!(vault.move_scope(INBOX_SCOPE_ID, None).is_err());
+    assert!(matches!(
+        vault.rename_scope("no-such-scope", "x"),
+        Err(Error::NotFound("scope"))
+    ));
+}
+
+#[test]
+fn the_trash_is_erased_after_thirty_days() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Secret project").expect("scope");
+    add(&mut vault, "in the scope", Some(&work), None);
+    let task = add(&mut vault, "private note", None, None);
+    vault.delete_task(&task.id).expect("delete task");
+    vault.delete_scope(&work).expect("delete scope");
+
+    // Still restorable on day 29.
+    vault.set_now(Some(at("2027-01-12T10:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(vault.purge_expired().expect("purge"), 0);
+    let trash = vault.trash().expect("trash");
+    assert_eq!(trash.tasks.first().expect("task").days_left, 1);
+
+    // Gone on day 31: the task, the scope and the task inside it.
+    vault.set_now(Some(at("2027-01-14T10:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(vault.purge_expired().expect("purge"), 3);
+    let trash = vault.trash().expect("trash");
+    assert_eq!((trash.scopes.len(), trash.tasks.len()), (0, 0));
+    assert!(matches!(
+        vault.restore_task(&task.id),
+        Err(Error::NotFound("task"))
+    ));
+    assert!(matches!(
+        vault.restore_scope(&work),
+        Err(Error::NotFound("scope"))
+    ));
+    assert_eq!(vault.purge_expired().expect("purge again"), 0);
+}

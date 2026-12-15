@@ -18,6 +18,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::changes::{self, Writer};
+use crate::dates::Now;
 use crate::error::{Error, Result};
 use crate::hlc::{self, Clock};
 use crate::keyfile::{self, KdfParams, KeyFile};
@@ -25,6 +26,8 @@ use crate::keys::RootKey;
 use crate::keystore::KeyStore;
 use crate::scopes::{self, Scope};
 use crate::settings::{self, Settings, Theme};
+use crate::tasks::{self, NewTask, Task, TaskEdit, Upcoming};
+use crate::trash::{self, Trash};
 use crate::{db, migrations, recovery};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +68,8 @@ pub struct Vault {
     keystore: Box<dyn KeyStore>,
     key_file: KeyFile,
     open: Option<Open>,
+    /// A fixed "now", for tests. Normally the system clock is used.
+    fixed_now: Option<Now>,
 }
 
 struct Open {
@@ -83,6 +88,7 @@ impl Vault {
             keystore: Box::new(keystore),
             key_file,
             open: None,
+            fixed_now: None,
         }
     }
 
@@ -188,7 +194,7 @@ impl Vault {
             return Ok(());
         }
         if !self.database_exists() {
-            return Err(Error::Invalid("there is no database to unlock".into()));
+            return Err(Error::Internal("there is no database to unlock".into()));
         }
         let key = recovery::decode(code)?;
 
@@ -226,9 +232,121 @@ impl Vault {
         Ok(())
     }
 
+    /// Pins the current moment and time zone. Tests use this; pass `None`
+    /// to go back to the system clock.
+    pub fn set_now(&mut self, now: Option<Now>) {
+        self.fixed_now = now;
+    }
+
+    fn now(&self) -> Now {
+        self.fixed_now.clone().unwrap_or_else(Now::system)
+    }
+
+    // ------------------------------------------------------------- scopes
+
     pub fn scopes(&self) -> Result<Vec<Scope>> {
         scopes::list(&self.opened()?.conn)
     }
+
+    pub fn create_scope(&mut self, name: &str) -> Result<String> {
+        let now = self.now();
+        self.write(|w| scopes::create(w, name, &now))
+    }
+
+    pub fn rename_scope(&mut self, id: &str, name: &str) -> Result<()> {
+        self.write(|w| scopes::rename(w, id, name))
+    }
+
+    /// Moves a scope to sit just before `before`, or to the end.
+    pub fn move_scope(&mut self, id: &str, before: Option<&str>) -> Result<()> {
+        self.write(|w| scopes::move_before(w, id, before))
+    }
+
+    /// Deletes a scope and every task in it. Returns how many tasks went with it.
+    pub fn delete_scope(&mut self, id: &str) -> Result<u32> {
+        let now = self.now();
+        self.write(|w| scopes::delete(w, id, &now))
+    }
+
+    /// Brings back a deleted scope and the tasks deleted with it.
+    pub fn restore_scope(&mut self, id: &str) -> Result<()> {
+        self.write(|w| scopes::restore(w, id))
+    }
+
+    /// Switches a scope on or off in the upcoming list. A device-local setting.
+    pub fn set_scope_visible(&mut self, id: &str, visible: bool) -> Result<()> {
+        let conn = &self.opened()?.conn;
+        scopes::require_live(conn, id)?;
+        settings::set_scope_hidden(conn, id, !visible)
+    }
+
+    // -------------------------------------------------------------- tasks
+
+    pub fn task(&self, id: &str) -> Result<Task> {
+        tasks::get(&self.opened()?.conn, id, &self.now())
+    }
+
+    pub fn upcoming(&self) -> Result<Upcoming> {
+        let conn = &self.opened()?.conn;
+        let hidden = settings::hidden_scopes(conn)?;
+        tasks::upcoming(conn, &hidden, &self.now())
+    }
+
+    pub fn scope_tasks(&self, scope_id: &str, include_completed: bool) -> Result<Vec<Task>> {
+        let conn = &self.opened()?.conn;
+        scopes::require_live(conn, scope_id)?;
+        tasks::in_scope(conn, scope_id, include_completed, &self.now())
+    }
+
+    pub fn create_task(&mut self, new: &NewTask) -> Result<Task> {
+        let now = self.now();
+        let id = self.write(|w| tasks::create(w, new, &now))?;
+        self.task(&id)
+    }
+
+    pub fn update_task(&mut self, id: &str, edit: &TaskEdit) -> Result<Task> {
+        self.write(|w| tasks::update(w, id, edit))?;
+        self.task(id)
+    }
+
+    pub fn set_task_completed(&mut self, id: &str, completed: bool) -> Result<()> {
+        let now = self.now();
+        self.write(|w| tasks::set_completed(w, id, completed, &now))
+    }
+
+    /// Moves a task to another day (`YYYY-MM-DD`), or clears its due date.
+    pub fn reschedule_task(&mut self, id: &str, date: Option<&str>) -> Result<()> {
+        self.write(|w| tasks::reschedule(w, id, date))
+    }
+
+    /// Moves a task to sit just before `before` in its scope, or to the end.
+    pub fn move_task(&mut self, id: &str, before: Option<&str>) -> Result<()> {
+        self.write(|w| tasks::move_before(w, id, before))
+    }
+
+    pub fn delete_task(&mut self, id: &str) -> Result<()> {
+        let now = self.now();
+        self.write(|w| tasks::delete(w, id, &now))
+    }
+
+    pub fn restore_task(&mut self, id: &str) -> Result<()> {
+        self.write(|w| tasks::restore(w, id))
+    }
+
+    // -------------------------------------------------------------- trash
+
+    pub fn trash(&self) -> Result<Trash> {
+        trash::list(&self.opened()?.conn, &self.now())
+    }
+
+    /// Erases the content of everything that has been in the Trash too long.
+    /// Returns how many items were erased.
+    pub fn purge_expired(&mut self) -> Result<u32> {
+        let now = self.now();
+        self.write(|w| trash::purge_expired(w, &now))
+    }
+
+    // ----------------------------------------------------------- settings
 
     pub fn settings(&self) -> Result<Settings> {
         settings::load(&self.opened()?.conn)
@@ -237,6 +355,12 @@ impl Vault {
     pub fn set_theme(&mut self, theme: Theme) -> Result<Settings> {
         let open = self.opened()?;
         settings::set_theme(&open.conn, theme)?;
+        settings::load(&open.conn)
+    }
+
+    pub fn set_default_zone(&mut self, zone: Option<&str>) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_default_zone(&open.conn, zone)?;
         settings::load(&open.conn)
     }
 
@@ -300,6 +424,16 @@ impl Vault {
             root_key,
             recovery_code_acknowledged,
         });
+
+        // Housekeeping that must not stop the vault from opening.
+        match self.purge_expired() {
+            Ok(0) => {}
+            Ok(erased) => log::info!(
+                "erased {erased} items from the Trash after {} days",
+                trash::RETENTION_DAYS
+            ),
+            Err(e) => log::warn!("could not empty old items from the Trash: {e}"),
+        }
         Ok(())
     }
 }

@@ -25,18 +25,20 @@ Backlog after the first release, unordered: recurring tasks, subtasks, tags, pri
 
 Confirmed 14 December 2026.
 
-| Choice               | Decision                                                            | Reason                                                                                                             |
-| -------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Licence              | MIT                                                                 |                                                                                                                    |
-| SQLite library       | `rusqlite` with bundled SQLCipher                                   | SQLCipher support is a build feature, and a single-user local database gains little from an async pool.            |
-| Frontend setup       | SvelteKit in static single-page mode                                | It is the setup Tauri documents and gives routing for free.                                                        |
-| Package manager      | pnpm                                                                |                                                                                                                    |
-| Type bridge          | TypeScript bindings generated from Rust command signatures          | The two sides cannot drift.                                                                                        |
-| ID format            | UUIDv7                                                              | Unique across devices and sorts by creation time.                                                                  |
-| Change tracking      | Per-field "latest edit wins" with a change log                      | Two devices editing different fields of one task both keep their change, and it works with encrypted field values. |
-| Key layout           | One root key; the database key and the sync key are derived from it | A single recovery code covers both the local file and synced content.                                              |
-| Recovery code format | Grouped letters and digits                                          | Shorter to type than a word list, and nothing to ship or translate.                                                |
-| Styling              | Plain CSS with variables, using Svelte's scoped styles              | No extra build dependency; theming through variables.                                                              |
+| Choice               | Decision                                                                             | Reason                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Licence              | MIT                                                                                  |                                                                                                                           |
+| SQLite library       | `rusqlite` with bundled SQLCipher                                                    | SQLCipher support is a build feature, and a single-user local database gains little from an async pool.                   |
+| Frontend setup       | SvelteKit in static single-page mode                                                 | It is the setup Tauri documents and gives routing for free.                                                               |
+| Package manager      | pnpm                                                                                 |                                                                                                                           |
+| Type bridge          | TypeScript bindings generated from Rust command signatures                           | The two sides cannot drift.                                                                                               |
+| ID format            | UUIDv7                                                                               | Unique across devices and sorts by creation time.                                                                         |
+| Change tracking      | Per-field "latest edit wins" with a change log                                       | Two devices editing different fields of one task both keep their change, and it works with encrypted field values.        |
+| Key layout           | One root key; the database key and the sync key are derived from it                  | A single recovery code covers both the local file and synced content.                                                     |
+| Recovery code format | Grouped letters and digits                                                           | Shorter to type than a word list, and nothing to ship or translate.                                                       |
+| Styling              | Plain CSS with variables, using Svelte's scoped styles                               | No extra build dependency; theming through variables.                                                                     |
+| Manual order         | Numbered positions: 0, 1, 2 and so on within a scope                                 | Chosen for simplicity. A move renumbers the rows in between, and two devices reordering at once can overwrite each other. |
+| Dates and zones      | The `jiff` library; due dates stored as entered (date, optional time, optional zone) | Conversion to the user's zone happens when reading, so a moved laptop shows the right local time.                         |
 
 ### Tasks
 
@@ -55,14 +57,18 @@ Confirmed 14 December 2026.
 
 ## Step 2: Scopes and tasks
 
+**Status, 14 December 2026:** built. The engine is covered by tests; the screens have only been checked by type checker and linter, not by automated UI tests.
+
 **Done when:** you can run your day's tasks out of Daybook.
 
-- Scopes: create, rename, reorder, archive; the built-in Inbox.
-- Tasks: create, edit, complete, delete, with due date, time and zone, start date, Markdown notes.
-- Manual ordering within a scope.
-- Unified list: overdue, today, tomorrow, next seven days; scope toggles; drag to reschedule.
-- Scope view.
-- Undo for destructive actions; keyboard navigation.
+- Scopes: create, rename, reorder, delete; the built-in Inbox. Each can be switched on or off in the upcoming list.
+- Tasks: create, edit, complete, delete, with due date, time and zone, start date, plain-text notes.
+- Manual ordering within a scope, stored as numbered positions.
+- Unified list: overdue, today and the next seven days; scope toggles; drag to reschedule.
+- Scope view, with completed tasks on request.
+- Undo prompt after completing or deleting; Trash with 30-day erasure.
+
+Left out of this step: archiving a scope (switching it off in the list covers hiding it) and keyboard shortcuts beyond normal tab and enter.
 
 ## Step 3: Events and calendar
 

@@ -46,9 +46,11 @@ Daybook has three kinds of things the user creates: scopes, tasks and events. Th
 | Done state         | Open or completed, with completion time.                                                                                                                            |
 | Due                | A date, optionally with a time, optionally pinned to a time zone. A deadline entered as "23:59 in another zone" is stored in that zone and displayed in local time. |
 | Start / defer date | The task stays out of the unified list until this date.                                                                                                             |
-| Notes              | Markdown.                                                                                                                                                           |
-| Order              | Manual position within its scope.                                                                                                                                   |
+| Notes              | Plain text.                                                                                                                                                         |
+| Order              | Manual position within its scope, stored as numbered positions (0, 1, 2, ...).                                                                                      |
 | Linked event       | Optional; at most one. See "Links".                                                                                                                                 |
+
+A default time zone can be set in Settings. When a task is first given a time, its zone starts as that default; it can be changed or cleared on each task. With no default, the zone starts empty and the time follows the user. The setting is kept per device.
 
 Not in the first release: subtasks, tags, recurring tasks, priority.
 
@@ -69,8 +71,12 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 ### Deletion and undo
 
 - Deleting an event deletes its linked tasks, after a confirmation dialog that states how many tasks will be removed. Deleting one occurrence removes that occurrence's tasks; deleting a series removes the tasks of all its occurrences.
+- Deleting a scope works the same way: its tasks go with it, after a confirmation that states how many.
 - All deletion is soft: the items are marked deleted, not erased, so the action can be undone.
-- Undoing the deletion of an event restores the event together with the tasks that were removed with it. Tasks deleted separately beforehand stay deleted.
+- After a delete, an "Undo" prompt shows for a few seconds. Deleted items also sit in a Trash view, where they can be restored for 30 days.
+- After 30 days the content is erased: the text is blanked and removed from the change log. An empty marker stays so that other devices learn the item was deleted.
+- Undoing the deletion of an event or scope restores it together with the tasks that were removed with it. Tasks deleted separately beforehand stay deleted.
+- A task restored after its scope was deleted returns to the Inbox.
 
 ### Conference workflow
 
@@ -97,8 +103,11 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 - One rolling list: overdue tasks first, then today, tomorrow, and the following seven days.
 - It mixes tasks (by due date), Daybook events, external events, conference dates and CFP deadlines.
 - Scope toggles filter it. Switching a scope off removes that scope's tasks, events and feeds from the list; switching it on adds them back.
+- Only tasks with a due date appear here. A task without one is found in its scope.
 - Tasks with a start date in the future are hidden until that date.
-- Dragging a task changes its date or time, or its position within its scope. Dragging never changes a task's scope.
+- Within a day: tasks with a time come first in time order, then tasks without a time grouped by scope (Inbox first, then scopes in their order), each group in manual order. Events will slot in by time.
+- A task whose time has passed today stays under today, marked overdue. Tasks from earlier days are in the overdue section.
+- Dragging a task onto another day changes its date and keeps its time. Reordering is done in the scope view. Dragging never changes a task's scope.
 
 ### Calendar
 
@@ -146,14 +155,13 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 Needed before the milestone named in brackets.
 
 1. **Links to external events (ICS overlay).** Whether a task can be linked to a read-only external event, for a conference that already sits in another calendar. Proposed: not in the first release.
-2. **Ordering inside a day (tasks).** How the unified list sorts one day when several scopes are visible. Proposed: all-day items and deadlines first, timed items chronologically, then untimed tasks grouped by scope in their manual order.
-3. **Multi-day events in the list (events).** Proposed: shown under each day they span, marked "day 2 of 3".
-4. **Calendar views (events).** Which of day, week, month are needed first.
-5. **Repeat editing (events).** Whether "this and following" is offered alongside "this one" and "all".
-6. **Reminder details (reminders).** Defaults, snooze, several reminders per item, reminders for external events.
-7. **Locale (events).** Week start, 12/24-hour clock, translations.
-8. **Quick capture (reminders).** Global hotkey, natural-language dates.
-9. **Data safety (release).** Backup, plain export formats (the database file is unreadable without the key), import from other apps.
-10. **Release engineering (release).** Signing certificates, Linux package formats, auto-update channel.
-11. **Undo and retention (tasks).** How undo is offered (an immediate "undo" prompt, a trash view, or both) and how long deleted items are kept before being erased.
-12. **Status and task linkage (later).** Whether and how a conference's submission status should relate to its linked tasks. Deliberately deferred.
+2. **Multi-day events in the list (events).** Proposed: shown under each day they span, marked "day 2 of 3".
+3. **Calendar views (events).** Which of day, week, month are needed first.
+4. **Repeat editing (events).** Whether "this and following" is offered alongside "this one" and "all".
+5. **Reminder details (reminders).** Defaults, snooze, several reminders per item, reminders for external events.
+6. **Locale (events).** Week start, 12/24-hour clock, translations. Times are shown in 24-hour form for now.
+7. **Quick capture (reminders).** Global hotkey, natural-language dates.
+8. **Data safety (release).** Backup, plain export formats (the database file is unreadable without the key), import from other apps.
+9. **Release engineering (release).** Signing certificates, Linux package formats, auto-update channel.
+10. **Status and task linkage (later).** Whether and how a conference's submission status should relate to its linked tasks. Deliberately deferred.
+11. **Emptying the Trash by hand (later).** Whether to offer "delete now" in addition to the 30-day erasure.

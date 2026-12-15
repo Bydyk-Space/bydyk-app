@@ -32,13 +32,34 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::recovery_code,
             commands::save_recovery_code,
             commands::acknowledge_recovery_code,
+            commands::report_frontend_error,
             commands::list_scopes,
+            commands::create_scope,
+            commands::rename_scope,
+            commands::move_scope,
+            commands::delete_scope,
+            commands::restore_scope,
+            commands::set_scope_visible,
+            commands::upcoming,
+            commands::scope_tasks,
+            commands::create_task,
+            commands::update_task,
+            commands::set_task_completed,
+            commands::reschedule_task,
+            commands::move_task,
+            commands::delete_task,
+            commands::restore_task,
+            commands::trash,
             commands::get_settings,
             commands::set_theme,
+            commands::set_default_zone,
         ])
         // Commands resolve to `{ status: "ok", data } | { status: "error", error }`
         // so the error type reaches TypeScript too.
         .error_handling(ErrorHandlingMode::Result)
+        // One TypeScript type per Rust type, used for both arguments and
+        // results. Optional fields are `T | null` and always present.
+        .disable_serde_phases()
 }
 
 /// Writes the TypeScript bindings, touching the file only when they changed.

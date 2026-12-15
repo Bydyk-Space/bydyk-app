@@ -21,11 +21,18 @@ pub struct Migration {
 }
 
 /// Append only. Never edit or reorder a migration that has shipped.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "foundations",
-    sql: include_str!("../migrations/0001_foundations.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "foundations",
+        sql: include_str!("../migrations/0001_foundations.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "tasks",
+        sql: include_str!("../migrations/0002_tasks.sql"),
+    },
+];
 
 const BACKUPS_TO_KEEP: usize = 5;
 

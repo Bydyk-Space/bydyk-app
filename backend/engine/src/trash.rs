@@ -1,0 +1,216 @@
+//! The Trash: deleted scopes and tasks, restorable for a while.
+//!
+//! Deleting only marks a row. After [`RETENTION_DAYS`] its content is erased:
+//! the text is blanked and the superseded entries in the change log, which
+//! still hold the old text, are removed. The emptied row itself stays as a
+//! marker so that other devices learn it was deleted.
+
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value as Json, json};
+
+use crate::changes::Writer;
+use crate::dates::Now;
+use crate::error::Result;
+
+pub const RETENTION_DAYS: u32 = 30;
+const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Trash {
+    pub scopes: Vec<TrashedScope>,
+    /// Tasks deleted on their own. Tasks deleted with their scope are counted
+    /// on the scope and come back with it.
+    pub tasks: Vec<TrashedTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedScope {
+    pub id: String,
+    pub name: String,
+    /// Tasks that were deleted with the scope.
+    pub task_count: u32,
+    /// Whole days until the content is erased.
+    pub days_left: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedTask {
+    pub id: String,
+    pub title: String,
+    pub days_left: u32,
+}
+
+/// Everything that can still be restored, most recently deleted first.
+pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
+    let mut statement = conn.prepare(
+        "SELECT s.id, s.name, s.deleted_at,
+                (SELECT count(*) FROM tasks t
+                  WHERE t.deletion_id = s.deletion_id AND t.deleted_at IS NOT NULL)
+           FROM scopes s
+          WHERE s.deleted_at IS NOT NULL AND s.purged_at IS NULL
+          ORDER BY s.deleted_at DESC, s.id",
+    )?;
+    let scopes = statement
+        .query_map([], |row| {
+            let task_count: i64 = row.get(3)?;
+            Ok(TrashedScope {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                days_left: days_left(row.get(2)?, now),
+                task_count: u32::try_from(task_count).unwrap_or(u32::MAX),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT t.id, t.title, t.deleted_at
+           FROM tasks t
+          WHERE t.deleted_at IS NOT NULL AND t.purged_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM scopes s
+                             WHERE s.deletion_id = t.deletion_id AND s.deleted_at IS NOT NULL)
+          ORDER BY t.deleted_at DESC, t.id",
+    )?;
+    let tasks = statement
+        .query_map([], |row| {
+            Ok(TrashedTask {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                days_left: days_left(row.get(2)?, now),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    Ok(Trash { scopes, tasks })
+}
+
+/// Erases the content of everything deleted more than [`RETENTION_DAYS`] ago.
+/// Returns how many rows were erased.
+pub(crate) fn purge_expired(writer: &mut Writer<'_>, now: &Now) -> Result<u32> {
+    let cutoff = now.millis() - i64::from(RETENTION_DAYS) * DAY_MILLIS;
+    let purged = json!(now.millis());
+    let mut erased = 0_u32;
+
+    for id in expired(writer.tx(), "tasks", cutoff)? {
+        let blank: [(&str, Json); 7] = [
+            ("title", json!("")),
+            ("notes", json!("")),
+            ("due_date", Json::Null),
+            ("due_time", Json::Null),
+            ("due_zone", Json::Null),
+            ("start_date", Json::Null),
+            ("purged_at", purged.clone()),
+        ];
+        writer.set("tasks", &id, &blank)?;
+        forget_history(writer.tx(), "tasks", &id)?;
+        erased = erased.saturating_add(1);
+    }
+    for id in expired(writer.tx(), "scopes", cutoff)? {
+        writer.set(
+            "scopes",
+            &id,
+            &[("name", json!("")), ("purged_at", purged.clone())],
+        )?;
+        forget_history(writer.tx(), "scopes", &id)?;
+        erased = erased.saturating_add(1);
+    }
+    Ok(erased)
+}
+
+fn expired(conn: &Connection, table: &'static str, cutoff: i64) -> Result<Vec<String>> {
+    let sql = format!(
+        "SELECT id FROM {table}
+          WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND purged_at IS NULL"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let ids = statement
+        .query_map([cutoff], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids)
+}
+
+/// Drops every change to a row except the latest for each field. The latest
+/// ones are all that "latest edit wins" ever consults; the rest only held
+/// the content being erased.
+fn forget_history(conn: &Connection, table: &str, row_id: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM changes
+          WHERE table_name = ?1 AND row_id = ?2
+            AND hlc NOT IN (SELECT max(hlc) FROM changes
+                             WHERE table_name = ?1 AND row_id = ?2
+                             GROUP BY column_name)",
+        params![table, row_id],
+    )?;
+    Ok(())
+}
+
+fn days_left(deleted_at: i64, now: &Now) -> u32 {
+    let erase_at = deleted_at.saturating_add(i64::from(RETENTION_DAYS) * DAY_MILLIS);
+    let remaining = erase_at.saturating_sub(now.millis()).max(0);
+    // Round up: something erased in an hour still has "1 day" left, not 0.
+    u32::try_from(remaining.saturating_add(DAY_MILLIS - 1) / DAY_MILLIS).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasks::{self, NewTask, TaskEdit};
+    use crate::testing::{TestDb, now};
+
+    #[test]
+    fn erasing_removes_the_text_from_the_row_and_from_the_change_log() {
+        let mut db = TestDb::new();
+        let created = now("2026-12-14T10:00:00+02:00[Europe/Kyiv]");
+        let new = NewTask {
+            title: "First secret title".into(),
+            ..NewTask::default()
+        };
+        let id = db.write(|w| tasks::create(w, &new, &created));
+        let edit = TaskEdit {
+            title: "Second secret title".into(),
+            notes: "Secret notes".into(),
+            scope_id: crate::ids::INBOX_SCOPE_ID.into(),
+            due: None,
+            start_date: None,
+        };
+        db.write(|w| tasks::update(w, &id, &edit));
+        db.write(|w| tasks::delete(w, &id, &created));
+        assert!(db.change_log_text().contains("First secret title"));
+
+        let later = now("2027-01-20T10:00:00+02:00[Europe/Kyiv]");
+        assert_eq!(db.write(|w| purge_expired(w, &later)), 1);
+
+        let (title, notes, deleted): (String, String, bool) = db
+            .conn
+            .query_row(
+                "SELECT title, notes, deleted_at IS NOT NULL FROM tasks WHERE id = ?1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("the emptied row stays as a marker");
+        assert_eq!((title.as_str(), notes.as_str(), deleted), ("", "", true));
+
+        let log = db.change_log_text();
+        assert!(!log.contains("secret"), "no trace of the text: {log}");
+        assert!(!log.contains("Secret"), "no trace of the text: {log}");
+        // The deletion itself is still recorded, for other devices.
+        assert!(db.changed_columns(&id).contains(&"deleted_at".to_string()));
+    }
+
+    #[test]
+    fn days_left_counts_down_and_rounds_up() {
+        let deleted = now("2026-12-14T10:00:00+02:00[Europe/Kyiv]");
+        let at = |moment: &str| days_left(deleted.millis(), &now(moment));
+        assert_eq!(at("2026-12-14T10:00:00+02:00[Europe/Kyiv]"), 30);
+        assert_eq!(at("2026-12-14T10:00:01+02:00[Europe/Kyiv]"), 30);
+        assert_eq!(at("2026-12-15T10:00:01+02:00[Europe/Kyiv]"), 29);
+        assert_eq!(at("2027-01-13T09:00:00+02:00[Europe/Kyiv]"), 1);
+        assert_eq!(at("2027-01-13T11:00:00+02:00[Europe/Kyiv]"), 0);
+    }
+}

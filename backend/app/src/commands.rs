@@ -11,6 +11,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use engine::scopes::Scope;
 use engine::settings::{Settings, Theme};
+use engine::tasks::{NewTask, Task, TaskEdit, Upcoming};
+use engine::trash::Trash;
 use engine::{Status, Vault};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -132,10 +134,153 @@ pub(crate) fn acknowledge_recovery_code(state: State<'_, AppState>) -> CommandRe
     Ok(vault.status())
 }
 
+/// Records an error that happened in the window, so it ends up in the log
+/// file with everything else instead of vanishing with the webview console.
+#[tauri::command(async)]
+pub(crate) fn report_frontend_error(message: String) {
+    const MAX_CHARS: usize = 2000;
+    let shortened: String = message.chars().take(MAX_CHARS).collect();
+    log::error!("in the window: {shortened}");
+}
+
+// ------------------------------------------------------------------ scopes
+
+/// Live scopes, the Inbox first, with their open-task counts.
 #[tauri::command(async)]
 pub(crate) fn list_scopes(state: State<'_, AppState>) -> CommandResult<Vec<Scope>> {
     Ok(state.vault().scopes()?)
 }
+
+/// Adds a scope at the end of the list. Returns its id.
+#[tauri::command(async)]
+pub(crate) fn create_scope(state: State<'_, AppState>, name: String) -> CommandResult<String> {
+    Ok(state.vault().create_scope(&name)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn rename_scope(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> CommandResult<()> {
+    Ok(state.vault().rename_scope(&id, &name)?)
+}
+
+/// Moves a scope to sit just before `before`, or to the end when it is `null`.
+#[tauri::command(async)]
+pub(crate) fn move_scope(
+    state: State<'_, AppState>,
+    id: String,
+    before: Option<String>,
+) -> CommandResult<()> {
+    Ok(state.vault().move_scope(&id, before.as_deref())?)
+}
+
+/// Deletes a scope and every task in it. Returns how many tasks went with it.
+#[tauri::command(async)]
+pub(crate) fn delete_scope(state: State<'_, AppState>, id: String) -> CommandResult<u32> {
+    Ok(state.vault().delete_scope(&id)?)
+}
+
+/// Brings back a deleted scope and the tasks deleted with it.
+#[tauri::command(async)]
+pub(crate) fn restore_scope(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().restore_scope(&id)?)
+}
+
+/// Switches a scope on or off in the upcoming list.
+#[tauri::command(async)]
+pub(crate) fn set_scope_visible(
+    state: State<'_, AppState>,
+    id: String,
+    visible: bool,
+) -> CommandResult<()> {
+    Ok(state.vault().set_scope_visible(&id, visible)?)
+}
+
+// ------------------------------------------------------------------- tasks
+
+/// Overdue tasks, then today and the next seven days.
+#[tauri::command(async)]
+pub(crate) fn upcoming(state: State<'_, AppState>) -> CommandResult<Upcoming> {
+    Ok(state.vault().upcoming()?)
+}
+
+/// The tasks of one scope in manual order, open ones first.
+#[tauri::command(async)]
+pub(crate) fn scope_tasks(
+    state: State<'_, AppState>,
+    scope_id: String,
+    include_completed: bool,
+) -> CommandResult<Vec<Task>> {
+    Ok(state.vault().scope_tasks(&scope_id, include_completed)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn create_task(state: State<'_, AppState>, task: NewTask) -> CommandResult<Task> {
+    Ok(state.vault().create_task(&task)?)
+}
+
+/// Saves the task editor's form. Only fields that changed are written.
+#[tauri::command(async)]
+pub(crate) fn update_task(
+    state: State<'_, AppState>,
+    id: String,
+    edit: TaskEdit,
+) -> CommandResult<Task> {
+    Ok(state.vault().update_task(&id, &edit)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn set_task_completed(
+    state: State<'_, AppState>,
+    id: String,
+    completed: bool,
+) -> CommandResult<()> {
+    Ok(state.vault().set_task_completed(&id, completed)?)
+}
+
+/// Moves a task to another day (`YYYY-MM-DD`) keeping its time, or clears
+/// the due date when `date` is `null`.
+#[tauri::command(async)]
+pub(crate) fn reschedule_task(
+    state: State<'_, AppState>,
+    id: String,
+    date: Option<String>,
+) -> CommandResult<()> {
+    Ok(state.vault().reschedule_task(&id, date.as_deref())?)
+}
+
+/// Moves a task to sit just before `before` in its scope, or to the end when it is `null`.
+#[tauri::command(async)]
+pub(crate) fn move_task(
+    state: State<'_, AppState>,
+    id: String,
+    before: Option<String>,
+) -> CommandResult<()> {
+    Ok(state.vault().move_task(&id, before.as_deref())?)
+}
+
+/// Moves a task to the Trash.
+#[tauri::command(async)]
+pub(crate) fn delete_task(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().delete_task(&id)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn restore_task(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().restore_task(&id)?)
+}
+
+// ------------------------------------------------------------------- trash
+
+/// Deleted scopes and tasks that can still be restored.
+#[tauri::command(async)]
+pub(crate) fn trash(state: State<'_, AppState>) -> CommandResult<Trash> {
+    Ok(state.vault().trash()?)
+}
+
+// ---------------------------------------------------------------- settings
 
 #[tauri::command(async)]
 pub(crate) fn get_settings(state: State<'_, AppState>) -> CommandResult<Settings> {
@@ -145,4 +290,13 @@ pub(crate) fn get_settings(state: State<'_, AppState>) -> CommandResult<Settings
 #[tauri::command(async)]
 pub(crate) fn set_theme(state: State<'_, AppState>, theme: Theme) -> CommandResult<Settings> {
     Ok(state.vault().set_theme(theme)?)
+}
+
+/// Sets the time zone offered for a task's time, or clears it with `null`.
+#[tauri::command(async)]
+pub(crate) fn set_default_zone(
+    state: State<'_, AppState>,
+    zone: Option<String>,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_default_zone(zone.as_deref())?)
 }

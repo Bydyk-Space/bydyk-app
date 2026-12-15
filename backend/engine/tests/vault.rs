@@ -258,6 +258,32 @@ fn settings_persist_across_launches() {
 }
 
 #[test]
+fn the_default_time_zone_is_checked_saved_and_can_be_cleared() {
+    let machine = Machine::with_keychain();
+    let mut vault = machine.launch();
+    vault.create(None).expect("create");
+    assert_eq!(vault.settings().expect("settings").default_zone, None);
+
+    let saved = vault
+        .set_default_zone(Some("Europe/Kyiv"))
+        .expect("a real zone");
+    assert_eq!(saved.default_zone.as_deref(), Some("Europe/Kyiv"));
+    assert!(vault.set_default_zone(Some("Mars/Olympus")).is_err());
+    drop(vault);
+
+    let mut vault = machine.launch();
+    assert_eq!(
+        vault.settings().expect("settings").default_zone.as_deref(),
+        Some("Europe/Kyiv"),
+        "the rejected zone changed nothing"
+    );
+    assert_eq!(
+        vault.set_default_zone(None).expect("clear").default_zone,
+        None
+    );
+}
+
+#[test]
 fn edits_go_through_the_change_log_and_persist() {
     let machine = Machine::with_keychain();
     let mut vault = machine.launch();
@@ -288,4 +314,47 @@ fn edits_go_through_the_change_log_and_persist() {
 
     let vault = machine.launch();
     assert_eq!(vault.scopes().expect("scopes")[0].name, "In tray");
+}
+
+/// What the first users of a new version go through: a database made by the
+/// previous version is upgraded in place, after a backup, and keeps its data.
+#[test]
+fn a_database_from_the_previous_version_is_upgraded_and_backed_up() {
+    use engine::keys::RootKey;
+    use engine::migrations::{self, MIGRATIONS};
+
+    let machine = Machine::with_keychain();
+    let data_dir = machine.dir.path().join("data");
+    let db_path = data_dir.join("daybook.db");
+    let backups = data_dir.join("backups");
+
+    // Build a schema-1 database by hand, as version 0.1.0 would have left it.
+    let key = RootKey::generate().expect("random");
+    machine.keychain.store(&key).expect("store");
+    {
+        let mut conn = db::open(&db_path, &key.database_key()).expect("open");
+        migrations::migrate_with(&mut conn, &db_path, &backups, &MIGRATIONS[..1])
+            .expect("schema 1");
+        conn.execute("UPDATE scopes SET name = 'In tray'", [])
+            .expect("rename");
+    }
+    assert!(!backups.exists());
+
+    let mut vault = machine.launch();
+    assert!(matches!(vault.status(), Status::Ready { .. }));
+    let scopes = vault.scopes().expect("scopes");
+    let inbox = scopes.first().expect("the Inbox");
+    assert_eq!((inbox.name.as_str(), inbox.open_tasks), ("In tray", 0));
+    vault
+        .create_task(&engine::tasks::NewTask {
+            title: "works after the upgrade".into(),
+            ..Default::default()
+        })
+        .expect("create task");
+
+    let saved: Vec<_> = std::fs::read_dir(&backups)
+        .expect("a backup folder")
+        .flatten()
+        .collect();
+    assert_eq!(saved.len(), 1, "one backup, taken before upgrading");
 }
