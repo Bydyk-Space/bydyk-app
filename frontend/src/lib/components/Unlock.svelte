@@ -1,8 +1,11 @@
 <script lang="ts">
   import { app, describeError } from "#lib/app.svelte.ts";
   import type { Unlock } from "#lib/bindings.ts";
-  import Card from "./Card.svelte";
   import PassphraseFields from "./PassphraseFields.svelte";
+  import Stage from "./Stage.svelte";
+  import { Button } from "./ui/button/index.ts";
+  import { Input } from "./ui/input/index.ts";
+  import { Textarea } from "./ui/textarea/index.ts";
 
   let { unlock, needsPassphrase }: { unlock: Unlock; needsPassphrase: boolean } = $props();
 
@@ -46,13 +49,12 @@
   }
 </script>
 
-<Card title={mode === "passphrase" ? "Unlock Daybook" : "Enter your recovery code"}>
-  <form onsubmit={submit}>
+<Stage title={mode === "passphrase" ? "Unlock Daybook" : "Enter your recovery code"}>
+  <form class="grid gap-4" onsubmit={submit}>
     {#if mode === "passphrase"}
       <label class="field">
-        <span>Passphrase</span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input type="password" autocomplete="current-password" bind:value={passphrase} autofocus />
+        <span class="field-label">Passphrase</span>
+        <Input type="password" autocomplete="current-password" bind:value={passphrase} autofocus />
       </label>
     {:else}
       <p>
@@ -64,13 +66,15 @@
         {/if}
       </p>
       <label class="field">
-        <span>Recovery code</span>
-        <textarea
-          rows="3"
+        <span class="field-label">Recovery code</span>
+        <Textarea
+          class="font-mono"
+          rows={3}
           autocomplete="off"
           autocapitalize="characters"
           spellcheck="false"
-          bind:value={code}></textarea>
+          bind:value={code}
+        />
       </label>
       <p class="hint">Dashes, spaces and capitals don't matter.</p>
       {#if needsPassphrase}
@@ -79,40 +83,22 @@
     {/if}
 
     {#if error}
-      <p class="error" role="alert">{error}</p>
+      <p class="error-note" role="alert">{error}</p>
     {/if}
 
-    <div class="actions">
+    <div class="flex items-center justify-end gap-2">
       {#if unlock === "passphrase"}
-        <button class="button plain" type="button" onclick={switchMode}>
+        <Button variant="link" onclick={switchMode}>
           {useRecoveryCode ? "Use passphrase" : "Forgot passphrase?"}
-        </button>
+        </Button>
       {/if}
-      <button class="button primary" type="submit" disabled={!ready || busy}>
+      <Button type="submit" disabled={!ready || busy}>
         {#if busy}
           Unlocking…
         {:else}
           {mode === "passphrase" ? "Unlock" : "Restore access"}
         {/if}
-      </button>
+      </Button>
     </div>
   </form>
-</Card>
-
-<style>
-  form {
-    display: grid;
-    gap: 1rem;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 0.75rem;
-  }
-
-  .actions .plain {
-    margin-right: auto;
-  }
-</style>
+</Stage>

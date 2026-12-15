@@ -1,27 +1,32 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { addEvent, deleteEvent, saveEvent } from "#lib/actions.ts";
-  import { app, call, type EventEditorState } from "#lib/app.svelte.ts";
-  import { commands, type ConferenceStatus, type Task } from "#lib/bindings.ts";
+  import { app, call, keepOpenForToast, type EventEditorState } from "#lib/app.svelte.ts";
+  import { commands, type ConferenceStatus, type EventType, type Task } from "#lib/bindings.ts";
   import { addDays, addMinutes, daysBetween, localToday, minutesOf } from "#lib/dates.ts";
-  import { conferenceStatuses } from "#lib/events.ts";
+  import { conferenceStatuses, eventTypes } from "#lib/events.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import DateField from "./DateField.svelte";
+  import Segments from "./Segments.svelte";
   import TaskRow from "./TaskRow.svelte";
   import TimeField from "./TimeField.svelte";
-  import Toast from "./Toast.svelte";
+  import { Button } from "./ui/button/index.ts";
+  import * as Dialog from "./ui/dialog/index.ts";
+  import { Input } from "./ui/input/index.ts";
+  import * as NativeSelect from "./ui/native-select/index.ts";
+  import { Textarea } from "./ui/textarea/index.ts";
   import ZoneChoice from "./ZoneChoice.svelte";
 
   // One modal dialog for the whole app, used both to add an event and to
-  // change one. It opens whenever `app.eventEditor` is set and works on its
+  // change one. It is open whenever `app.eventEditor` is set and works on its
   // own copy of the fields, so Cancel changes nothing. The tasks linked to
   // the event are the exception: they are real tasks, changed as you go.
-  let dialog = $state<HTMLDialogElement>();
   let busy = $state(false);
   let confirmingDelete = $state(false);
 
   let title = $state("");
   let scopeId = $state("");
-  let allDay = $state(true);
+  let eventType = $state<EventType>("other");
   let startDate = $state("");
   let endDate = $state("");
   let startTime = $state("");
@@ -29,28 +34,30 @@
   let zone = $state("");
   let location = $state("");
   let notes = $state("");
-  let conference = $state(false);
   let conferenceStatus = $state<ConferenceStatus>("attending");
 
-  let zoneProblem = $state<string | null>(null);
   let tasks = $state<Task[]>([]);
 
-  let adding = $derived(app.eventEditor?.mode === "new");
-  let eventId = $derived(app.eventEditor?.mode === "edit" ? app.eventEditor.event.id : null);
+  // Start and end either both have a time or neither does; without times the
+  // event lasts all day.
+  let allDay = $derived(startTime === "" && endTime === "");
 
+  // Set when the dialog opens and kept while it fades out after closing, so
+  // its heading, buttons and task list do not change on the way out.
+  let adding = $state(true);
+  let eventId = $state<string | null>(null);
+
+  // Copy the event into the form each time the dialog opens.
   $effect(() => {
     const state = app.eventEditor;
-    if (state && dialog && !dialog.open) {
-      fill(state);
-      dialog.showModal();
-    }
-    if (!state && dialog?.open) dialog.close();
+    if (state) untrack(() => fill(state));
   });
 
   // The linked tasks, reloaded whenever anything changes (one may have been
   // added, completed or edited from this dialog).
   $effect(() => {
     void app.revision;
+    if (app.eventEditor === null) return;
     if (eventId === null) {
       tasks = [];
       return;
@@ -61,48 +68,33 @@
   });
 
   function fill(state: EventEditorState) {
-    zoneProblem = null;
+    adding = state.mode === "new";
+    eventId = state.mode === "edit" ? state.event.id : null;
     if (state.mode === "edit") {
       const event = state.event;
       title = event.title;
       scopeId = event.scopeId;
+      eventType = event.eventType;
       startDate = event.when.startDate;
       endDate = event.when.endDate;
       startTime = event.when.startTime ?? "";
       endTime = event.when.endTime ?? "";
-      allDay = startTime === "";
       zone = event.when.zone ?? "";
       location = event.location;
       notes = event.notes;
-      conference = event.conference;
       conferenceStatus = event.conferenceStatus;
     } else {
       title = "";
       scopeId = app.scopes.find((scope) => scope.isInbox)?.id ?? "";
+      eventType = "other";
       startDate = state.date ?? localToday();
       endDate = startDate;
       startTime = "";
       endTime = "";
-      allDay = true;
       zone = "";
       location = "";
       notes = "";
-      conference = false;
       conferenceStatus = "attending";
-    }
-  }
-
-  function setAllDay(value: boolean) {
-    allDay = value;
-    if (value) {
-      startTime = "";
-      endTime = "";
-      zone = "";
-    } else {
-      startTime = "09:00";
-      endTime = "10:00";
-      // Times start in the default zone from Settings, if there is one.
-      zone = app.settings.defaultZone ?? "";
     }
   }
 
@@ -114,11 +106,38 @@
   }
 
   function setStartTime(value: string) {
+    if (value === "") return clearTimes();
+    const first = startTime === "";
     const sameDay = startDate === endDate;
     const length =
       sameDay && startTime && endTime ? Math.max(minutesOf(endTime) - minutesOf(startTime), 0) : 60;
     startTime = value;
-    if (value !== "" && sameDay) endTime = addMinutes(value, length);
+    // On one day the end keeps its distance from the start (an hour to begin
+    // with); across days an end time already chosen is left alone.
+    if (sameDay) endTime = addMinutes(value, length);
+    else if (endTime === "") endTime = value;
+    if (first) startInDefaultZone();
+  }
+
+  function setEndTime(value: string) {
+    if (value === "") return clearTimes();
+    endTime = value;
+    if (startTime === "") {
+      startTime = startDate === endDate ? addMinutes(value, -60) : value;
+      startInDefaultZone();
+    }
+  }
+
+  /** Back to an all-day event. A zone only means something with times. */
+  function clearTimes() {
+    startTime = "";
+    endTime = "";
+    zone = "";
+  }
+
+  /** Times being set for the first time start in the default zone from Settings, if there is one. */
+  function startInDefaultZone() {
+    if (zone === "") zone = app.settings.defaultZone ?? "";
   }
 
   let orderProblem = $derived.by(() => {
@@ -133,7 +152,6 @@
       startDate !== "" &&
       endDate !== "" &&
       (allDay || (startTime !== "" && endTime !== "")) &&
-      zoneProblem === null &&
       orderProblem === null,
   );
 
@@ -157,7 +175,7 @@
             location,
             scopeId,
             when,
-            conference,
+            eventType,
             conferenceStatus,
           })
         : await addEvent({
@@ -166,7 +184,7 @@
             when,
             location: location || null,
             notes: notes || null,
-            conference,
+            eventType,
           });
     busy = false;
     if (saved) app.eventEditor = null;
@@ -191,135 +209,129 @@
   }
 </script>
 
-<dialog
-  bind:this={dialog}
-  onclose={() => (app.eventEditor = null)}
-  aria-labelledby="event-editor-title"
+<Dialog.Root
+  open={app.eventEditor !== null}
+  onOpenChange={(open) => {
+    if (!open) app.eventEditor = null;
+  }}
 >
-  <form onsubmit={save}>
-    <h2 id="event-editor-title">{adding ? "New event" : "Edit event"}</h2>
+  <Dialog.Content
+    class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
+    onInteractOutside={keepOpenForToast}
+  >
+    <form class="grid gap-4" onsubmit={save}>
+      <Dialog.Header>
+        <Dialog.Title>{adding ? "New event" : "Edit event"}</Dialog.Title>
+      </Dialog.Header>
 
-    <label class="field">
-      <span>Title</span>
-      <input type="text" maxlength="500" required bind:value={title} />
-    </label>
-
-    <label class="field">
-      <span>Scope</span>
-      <select bind:value={scopeId}>
-        {#each app.scopes as scope (scope.id)}
-          <option value={scope.id}>{scope.name}</option>
-        {/each}
-      </select>
-    </label>
-
-    <fieldset>
-      <legend>When</legend>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={allDay}
-          onchange={(change) => setAllDay(change.currentTarget.checked)}
-        />
-        All day
+      <label class="field">
+        <span class="field-label">Title</span>
+        <Input type="text" maxlength={500} required bind:value={title} />
       </label>
 
-      <div class="when">
-        <span class="edge">Starts</span>
-        <DateField bind:value={() => startDate, setStartDate} label="Start date" required />
-        {#if !allDay}
-          <TimeField bind:value={() => startTime, setStartTime} label="Start time" required />
-        {/if}
-      </div>
-      <div class="when">
-        <span class="edge">Ends</span>
-        <DateField bind:value={endDate} label="End date" required />
-        {#if !allDay}
-          <TimeField bind:value={endTime} label="End time" required />
-        {/if}
-      </div>
-      {#if orderProblem}
-        <p class="hint problem" role="alert">{orderProblem}</p>
-      {/if}
-
-      {#if !allDay}
-        <ZoneChoice
-          bind:value={zone}
-          bind:problem={zoneProblem}
-          pinned={`${startTime}–${endTime} in ${zone}`}
-        />
-      {/if}
-    </fieldset>
-
-    <label class="field">
-      <span>Location</span>
-      <input type="text" maxlength="500" bind:value={location} />
-    </label>
-
-    <fieldset>
-      <legend>Conference</legend>
-      <label class="check">
-        <input type="checkbox" bind:checked={conference} />
-        This is a conference
-      </label>
-      {#if conference}
-        <div class="segments" role="radiogroup" aria-label="Conference status">
-          {#each conferenceStatuses as option (option.value)}
-            <label class:selected={conferenceStatus === option.value}>
-              <input
-                class="visually-hidden"
-                type="radio"
-                name="conference-status"
-                value={option.value}
-                bind:group={conferenceStatus}
-              />
-              {option.label}
-            </label>
+      <label class="field">
+        <span class="field-label">Scope</span>
+        <NativeSelect.Root class="w-full" bind:value={scopeId}>
+          {#each app.scopes as scope (scope.id)}
+            <NativeSelect.Option value={scope.id}>{scope.name}</NativeSelect.Option>
           {/each}
+        </NativeSelect.Root>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Type</span>
+        <NativeSelect.Root class="w-full" bind:value={eventType}>
+          {#each eventTypes as option (option.value)}
+            <NativeSelect.Option value={option.value}>{option.label}</NativeSelect.Option>
+          {/each}
+        </NativeSelect.Root>
+      </label>
+
+      {#if eventType === "conference"}
+        <div class="field">
+          <span class="field-label">Conference status</span>
+          <Segments
+            value={conferenceStatus}
+            options={conferenceStatuses}
+            label="Conference status"
+            onchange={(status) => (conferenceStatus = status)}
+          />
+          <p class="hint">
+            Attending until you send a talk proposal; Speaking once it is accepted. You change it by
+            hand.
+          </p>
         </div>
-        <p class="hint">
-          Attending until you send a talk proposal; Speaking once it is accepted. You change it by
-          hand.
-        </p>
       {/if}
-    </fieldset>
 
-    <fieldset>
-      <legend>Tasks</legend>
-      {#if adding}
-        <p class="hint">Tasks can be added once the event is saved.</p>
-      {:else}
-        {#if tasks.length > 0}
-          <ul>
-            {#each tasks as task (task.id)}
-              <TaskRow {task} today={localToday()} showDate showEvent={false} />
-            {/each}
-          </ul>
-        {:else}
-          <p class="hint">No tasks for this event yet.</p>
+      <div class="group-box">
+        <span class="field-label">When</span>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span class="text-muted-foreground w-10">Starts</span>
+          <DateField bind:value={() => startDate, setStartDate} label="Start date" required />
+          <TimeField bind:value={() => startTime, setStartTime} label="Start time" />
+        </div>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span class="text-muted-foreground w-10">Ends</span>
+          <DateField bind:value={endDate} label="End date" required />
+          <TimeField bind:value={() => endTime, setEndTime} label="End time" />
+        </div>
+        {#if orderProblem}
+          <p class="text-destructive text-sm" role="alert">{orderProblem}</p>
+        {:else if allDay}
+          <p class="hint">Without times the event lasts all day.</p>
         {/if}
-        <button class="button add" type="button" onclick={newTask}>Add task</button>
-      {/if}
-    </fieldset>
 
-    <label class="field">
-      <span>Notes</span>
-      <textarea class="notes" rows="4" bind:value={notes}></textarea>
-    </label>
+        {#if !allDay}
+          <ZoneChoice bind:value={zone} pinned={`${startTime}–${endTime} in ${zone}`} />
+        {/if}
+      </div>
 
-    <div class="actions">
-      {#if !adding}
-        <button class="button danger" type="button" onclick={askRemove}>Delete</button>
-      {/if}
-      <span class="spacer"></span>
-      <button class="button" type="button" onclick={() => (app.eventEditor = null)}>Cancel</button>
-      <button class="button primary" type="submit" disabled={!valid || busy}>
-        {adding ? "Add event" : "Save"}
-      </button>
-    </div>
-  </form>
-  <Toast layer="event" />
-</dialog>
+      <label class="field">
+        <span class="field-label">Location</span>
+        <Input type="text" maxlength={500} bind:value={location} />
+      </label>
+
+      <div class="group-box">
+        <span class="field-label">Tasks</span>
+        {#if adding}
+          <p class="hint">Tasks can be added once the event is saved.</p>
+        {:else}
+          {#if tasks.length > 0}
+            <ul>
+              {#each tasks as task (task.id)}
+                <TaskRow {task} today={localToday()} showDate showEvent={false} />
+              {/each}
+            </ul>
+          {:else}
+            <p class="hint">No tasks for this event yet.</p>
+          {/if}
+          <Button class="justify-self-start" variant="outline" size="sm" onclick={newTask}>
+            Add task
+          </Button>
+        {/if}
+      </div>
+
+      <label class="field">
+        <span class="field-label">Notes</span>
+        <Textarea rows={4} bind:value={notes} />
+      </label>
+
+      <Dialog.Footer class="sm:justify-between">
+        {#if adding}
+          <span></span>
+        {:else}
+          <Button variant="destructive" onclick={askRemove}>Delete</Button>
+        {/if}
+        <span class="flex flex-col-reverse gap-2 sm:flex-row">
+          <Button variant="outline" onclick={() => (app.eventEditor = null)}>Cancel</Button>
+          <Button type="submit" disabled={!valid || busy}>
+            {adding ? "Add event" : "Save"}
+          </Button>
+        </span>
+      </Dialog.Footer>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>
 
 <ConfirmDialog
   bind:open={confirmingDelete}
@@ -334,75 +346,3 @@
   {/if}
   You can restore them from the Trash for 30 days.
 </ConfirmDialog>
-
-<style>
-  form {
-    display: grid;
-    gap: 0.875rem;
-  }
-
-  fieldset {
-    margin: 0;
-    padding: 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    display: grid;
-    gap: 0.75rem;
-  }
-
-  legend {
-    padding: 0 0.375rem;
-    font-weight: 550;
-  }
-
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    cursor: pointer;
-  }
-
-  .check input {
-    margin: 0;
-    accent-color: var(--accent);
-  }
-
-  .when {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem 1rem;
-  }
-
-  .edge {
-    min-width: 3rem;
-    color: var(--text-muted);
-  }
-
-  .problem {
-    color: var(--danger);
-  }
-
-  .add {
-    justify-self: start;
-  }
-
-  .notes {
-    font-family: var(--font);
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 0.25rem;
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  h2 {
-    font-size: 1.0625rem;
-  }
-</style>

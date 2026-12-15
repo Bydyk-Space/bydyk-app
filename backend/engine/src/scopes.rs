@@ -22,7 +22,7 @@ pub struct Scope {
     pub name: String,
     /// The built-in scope that receives tasks created without one. It cannot be deleted.
     pub is_inbox: bool,
-    /// Whether the scope is switched on in the upcoming list.
+    /// Whether the scope is switched on in the calendar.
     pub visible: bool,
     /// Tasks in the scope that are neither completed nor deleted.
     pub open_tasks: u32,

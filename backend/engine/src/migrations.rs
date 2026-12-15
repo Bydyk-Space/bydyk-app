@@ -42,6 +42,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "conference status",
         sql: include_str!("../migrations/0004_conference_status.sql"),
     },
+    Migration {
+        version: 5,
+        name: "event type",
+        sql: include_str!("../migrations/0005_event_type.sql"),
+    },
 ];
 
 const BACKUPS_TO_KEEP: usize = 5;
@@ -352,6 +357,55 @@ mod tests {
         );
         assert_eq!(
             read("SELECT name FROM pragma_table_info('events') WHERE name = 'submission'"),
+            [] as [&str; 0]
+        );
+    }
+
+    /// Migration 5 turns the conference flag into an event type, in the
+    /// table and in the change log.
+    #[test]
+    fn the_conference_flag_becomes_the_event_type() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture
+            .migrate(&mut conn, &MIGRATIONS[..4])
+            .expect("to version 4");
+        for (id, conference, logged) in [("a", 1, "true"), ("b", 0, "false")] {
+            conn.execute(
+                "INSERT INTO events (id, conference) VALUES (?1, ?2)",
+                rusqlite::params![id, conference],
+            )
+            .expect("insert event");
+            conn.execute(
+                "INSERT INTO changes (hlc, table_name, row_id, column_name, value)
+                 VALUES (?1, 'events', ?1, 'conference', ?2)",
+                [id, logged],
+            )
+            .expect("insert change");
+        }
+
+        fixture
+            .migrate(&mut conn, &MIGRATIONS[..5])
+            .expect("to version 5");
+
+        let read = |sql: &str| -> Vec<String> {
+            let mut statement = conn.prepare(sql).expect("prepare");
+            statement
+                .query_map([], |row| row.get(0))
+                .expect("query")
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .expect("rows")
+        };
+        assert_eq!(
+            read("SELECT event_type FROM events ORDER BY id"),
+            ["conference", "other"]
+        );
+        assert_eq!(
+            read("SELECT value FROM changes WHERE column_name = 'event_type' ORDER BY row_id"),
+            ["\"conference\"", "\"other\""]
+        );
+        assert_eq!(
+            read("SELECT name FROM pragma_table_info('events') WHERE name = 'conference'"),
             [] as [&str; 0]
         );
     }

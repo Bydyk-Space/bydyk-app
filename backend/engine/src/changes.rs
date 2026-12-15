@@ -70,7 +70,7 @@ pub const SYNCED_TABLES: &[TableSpec] = &[
             "start_time",
             "end_time",
             "zone",
-            "conference",
+            "event_type",
             "conference_status",
             "created_at",
             "deleted_at",

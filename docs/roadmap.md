@@ -36,7 +36,7 @@ Confirmed 14 December 2026.
 | Change tracking      | Per-field "latest edit wins" with a change log                                       | Two devices editing different fields of one task both keep their change, and it works with encrypted field values.        |
 | Key layout           | One root key; the database key and the sync key are derived from it                  | A single recovery code covers both the local file and synced content.                                                     |
 | Recovery code format | Grouped letters and digits                                                           | Shorter to type than a word list, and nothing to ship or translate.                                                       |
-| Styling              | Plain CSS with variables, using Svelte's scoped styles                               | No extra build dependency; theming through variables.                                                                     |
+| UI components        | shadcn-svelte (Bits UI and Tailwind 4), in its default look                          | Chosen 15 December 2026 over hand-written components and plain CSS: maintained date picker, menus, dialogs and toasts.    |
 | Manual order         | Numbered positions: 0, 1, 2 and so on within a scope                                 | Chosen for simplicity. A move renumbers the rows in between, and two devices reordering at once can overwrite each other. |
 | Dates and zones      | The `jiff` library; due dates stored as entered (date, optional time, optional zone) | Conversion to the user's zone happens when reading, so a moved laptop shows the right local time.                         |
 
@@ -76,15 +76,15 @@ Left out of this step: archiving a scope (switching it off in the list covers hi
 
 **Done when:** a conference can be tracked from CFP to result.
 
-- Events: create, edit, delete; all-day and timed; time zones; location and notes.
-- Month calendar with events, tasks on their due date, and drag to reschedule a task.
-- Events and tasks-by-due-date together in the unified list; multi-day events under each day they cover.
+- Events: create, edit, delete; a type (meeting, appointment, conference, other); all-day and timed; time zones; location and notes.
+- Calendar as the home view: a week of day columns by default, a month grid on a switch; previous, next, Today and jump to a date; drag to reschedule a task. It replaced the Upcoming list of step 2 on 15 December 2026.
+- Events and tasks-by-due-date together on each day; multi-day events on each day they cover.
 - Task-to-event links (many tasks per event), set from the event or from the task.
 - Deleting an event soft-deletes its linked tasks after a confirmation with the task count; undo restores the event and those tasks together. Deleted events sit in the Trash like tasks.
-- Conference marker with a manually set status: attending, CFP submitted, speaking, CFP rejected.
+- Conferences carry a manually set status: attending, CFP submitted, speaking, CFP rejected.
 - Week start setting (Monday, Sunday or Saturday).
 
-Decided 15 December 2026: events do not repeat, and the calendar has a month view only. Left out of this step: week and day views, and dragging events.
+Decided 15 December 2026: events do not repeat. Left out of this step: a day view, an hour grid, and dragging events.
 
 ## Step 4: ICS overlay
 
@@ -93,7 +93,7 @@ Decided 15 December 2026: events do not repeat, and the calendar has a month vie
 - Add, edit and remove subscriptions, each assigned to a scope.
 - Fetch on an interval, parse, cache for offline use; report feeds that fail.
 - Decide how repeating events in feeds are shown (Daybook has no repeat engine of its own); handle feed time zones.
-- External events in the unified list and calendar, visibly distinct and not editable.
+- External events in the calendar, visibly distinct and not editable.
 
 ## Step 5: Reminders and background
 
@@ -125,7 +125,7 @@ Decided 15 December 2026: events do not repeat, and the calendar has a month vie
 
 ## Step 8: Mobile
 
-**Done when:** the unified list, task entry and reminders work on a phone.
+**Done when:** the calendar, task entry and reminders work on a phone.
 
 - iOS and Android builds on the same Rust core.
 - Touch layouts for the list, calendar and editors.

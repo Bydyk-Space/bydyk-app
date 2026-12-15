@@ -1,6 +1,7 @@
 <script lang="ts">
   import { restoreEvent, restoreScope, restoreTask } from "#lib/actions.ts";
   import type { TrashedScope } from "#lib/bindings.ts";
+  import { Button } from "#lib/components/ui/button/index.ts";
   import { app, call } from "#lib/app.svelte.ts";
   import { commands, type Trash } from "#lib/bindings.ts";
 
@@ -42,15 +43,19 @@
       <h2 class="section-title"><strong>Scopes</strong></h2>
       <ul>
         {#each trash.scopes as scope (scope.id)}
-          <li class="item">
-            <span class="what">
+          <li class="hover:bg-muted/60 flex items-center gap-3 rounded-md px-2 py-1.5">
+            <span class="min-w-0 flex-1 wrap-anywhere">
               {scope.name}
-              <span class="detail">with {scopeContents(scope)}</span>
+              <span class="text-muted-foreground text-xs whitespace-nowrap">
+                with {scopeContents(scope)}
+              </span>
             </span>
-            <span class="detail">{erasedIn(scope.daysLeft)}</span>
-            <button class="button" type="button" onclick={() => restoreScope(scope.id)}>
+            <span class="text-muted-foreground text-xs whitespace-nowrap">
+              {erasedIn(scope.daysLeft)}
+            </span>
+            <Button variant="outline" size="sm" onclick={() => restoreScope(scope.id)}>
               Restore
-            </button>
+            </Button>
           </li>
         {/each}
       </ul>
@@ -60,17 +65,21 @@
       <h2 class="section-title"><strong>Events</strong></h2>
       <ul>
         {#each trash.events as event (event.id)}
-          <li class="item">
-            <span class="what">
+          <li class="hover:bg-muted/60 flex items-center gap-3 rounded-md px-2 py-1.5">
+            <span class="min-w-0 flex-1 wrap-anywhere">
               {event.title}
               {#if event.taskCount > 0}
-                <span class="detail">with {tasksWord(event.taskCount)}</span>
+                <span class="text-muted-foreground text-xs whitespace-nowrap">
+                  with {tasksWord(event.taskCount)}
+                </span>
               {/if}
             </span>
-            <span class="detail">{erasedIn(event.daysLeft)}</span>
-            <button class="button" type="button" onclick={() => restoreEvent(event.id)}>
+            <span class="text-muted-foreground text-xs whitespace-nowrap">
+              {erasedIn(event.daysLeft)}
+            </span>
+            <Button variant="outline" size="sm" onclick={() => restoreEvent(event.id)}>
               Restore
-            </button>
+            </Button>
           </li>
         {/each}
       </ul>
@@ -80,41 +89,17 @@
       <h2 class="section-title"><strong>Tasks</strong></h2>
       <ul>
         {#each trash.tasks as task (task.id)}
-          <li class="item">
-            <span class="what">{task.title}</span>
-            <span class="detail">{erasedIn(task.daysLeft)}</span>
-            <button class="button" type="button" onclick={() => restoreTask(task.id)}>
+          <li class="hover:bg-muted/60 flex items-center gap-3 rounded-md px-2 py-1.5">
+            <span class="min-w-0 flex-1 wrap-anywhere">{task.title}</span>
+            <span class="text-muted-foreground text-xs whitespace-nowrap">
+              {erasedIn(task.daysLeft)}
+            </span>
+            <Button variant="outline" size="sm" onclick={() => restoreTask(task.id)}>
               Restore
-            </button>
+            </Button>
           </li>
         {/each}
       </ul>
     {/if}
   {/if}
 </div>
-
-<style>
-  .item {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.375rem 0.5rem;
-    border-radius: var(--radius-small);
-  }
-
-  .item:hover {
-    background: var(--sunken);
-  }
-
-  .what {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .detail {
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    white-space: nowrap;
-  }
-</style>

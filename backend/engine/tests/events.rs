@@ -1,11 +1,11 @@
-//! Events, their linked tasks, and how both show in the upcoming list and
-//! the calendar, driven through the vault.
+//! Events, their linked tasks, and how both show in the calendar, driven
+//! through the vault.
 
 #![expect(clippy::expect_used, reason = "tests fail by panicking")]
 
 use engine::agenda::{Day, Entry};
 use engine::dates::{Due, Now};
-use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent, When};
+use engine::events::{ConferenceStatus, Event, EventEdit, EventType, NewEvent, When};
 use engine::ids::INBOX_SCOPE_ID;
 use engine::keystore::MemoryKeyStore;
 use engine::scopes::Removed;
@@ -92,7 +92,7 @@ fn edit_of(event: &Event) -> EventEdit {
         location: event.location.clone(),
         scope_id: event.scope_id.clone(),
         when: event.when.clone(),
-        conference: event.conference,
+        event_type: event.event_type,
         conference_status: event.conference_status,
     }
 }
@@ -126,6 +126,14 @@ fn lines(days: &[Day], date: &str) -> Vec<String> {
         .collect()
 }
 
+/// The calendar for the three weeks around "now".
+fn around_now(vault: &Vault) -> Vec<Day> {
+    vault
+        .calendar("2026-12-07", "2026-12-27")
+        .expect("calendar")
+        .days
+}
+
 fn titles(tasks: &[Task]) -> Vec<&str> {
     tasks.iter().map(|task| task.title.as_str()).collect()
 }
@@ -143,7 +151,7 @@ fn an_event_is_created_with_every_field_and_read_back() {
             when: when("2026-12-16 14:00", "2026-12-16 15:30"),
             location: Some(" Room 4 ".into()),
             notes: Some("Bring the roadmap.".into()),
-            conference: false,
+            event_type: EventType::Meeting,
         })
         .expect("create");
 
@@ -154,14 +162,14 @@ fn an_event_is_created_with_every_field_and_read_back() {
     assert_eq!(event.when, when("2026-12-16 14:00", "2026-12-16 15:30"));
     assert_eq!(event.local.start_time.as_deref(), Some("14:00"));
     assert_eq!(event.local.end_time.as_deref(), Some("15:30"));
-    assert!(!event.conference);
+    assert_eq!(event.event_type, EventType::Meeting);
     assert!(!event.past);
     assert_eq!(event.task_count, 0);
     assert_eq!(vault.event(&event.id).expect("event"), event);
 }
 
 #[test]
-fn an_event_without_a_scope_goes_to_the_inbox() {
+fn an_event_without_a_scope_or_type_goes_to_the_inbox_as_other() {
     let (_dir, mut vault) = vault();
     let event = add_event(
         &mut vault,
@@ -170,6 +178,12 @@ fn an_event_without_a_scope_goes_to_the_inbox() {
         when("2026-12-15", "2026-12-15"),
     );
     assert_eq!(event.scope_id, INBOX_SCOPE_ID);
+    assert_eq!(event.event_type, EventType::Other);
+
+    let mut edit = edit_of(&event);
+    edit.event_type = EventType::Appointment;
+    let edited = vault.update_event(&event.id, &edit).expect("update");
+    assert_eq!(edited.event_type, EventType::Appointment);
 }
 
 #[test]
@@ -233,9 +247,8 @@ fn a_day_lists_untimed_events_then_everything_timed_then_untimed_tasks() {
         when("2026-12-15", "2026-12-15"),
     );
 
-    let upcoming = vault.upcoming().expect("upcoming");
     assert_eq!(
-        lines(&upcoming.days, "2026-12-15"),
+        lines(&around_now(&vault), "2026-12-15"),
         [
             "Birthday",
             "Zoo day",
@@ -265,7 +278,7 @@ fn a_multi_day_event_shows_under_each_of_its_days() {
         when("2026-12-16 18:00", "2026-12-18 12:00"),
     );
 
-    let days = vault.upcoming().expect("upcoming").days;
+    let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-14"), NOTHING);
     assert_eq!(lines(&days, "2026-12-15"), ["RustConf (1/3)"]);
     assert_eq!(
@@ -281,7 +294,7 @@ fn a_multi_day_event_shows_under_each_of_its_days() {
 }
 
 #[test]
-fn an_event_that_began_before_today_still_shows_on_its_remaining_days() {
+fn an_event_that_began_before_the_days_asked_for_shows_on_its_remaining_days() {
     let (_dir, mut vault) = vault();
     add_event(
         &mut vault,
@@ -291,10 +304,14 @@ fn an_event_that_began_before_today_still_shows_on_its_remaining_days() {
     );
     add_event(&mut vault, "Over", None, when("2026-12-12", "2026-12-13"));
 
-    let upcoming = vault.upcoming().expect("upcoming");
-    assert_eq!(lines(&upcoming.days, "2026-12-14"), ["Long trip (3/4)"]);
-    assert_eq!(lines(&upcoming.days, "2026-12-15"), ["Long trip (4/4)"]);
-    assert_eq!(upcoming.overdue, [], "events are never overdue");
+    // Asked for from the 14th on, the event shows on its remaining days and
+    // counts them from its real start; the one that is over does not show.
+    let calendar = vault
+        .calendar("2026-12-14", "2026-12-20")
+        .expect("calendar");
+    assert_eq!(lines(&calendar.days, "2026-12-14"), ["Long trip (3/4)"]);
+    assert_eq!(lines(&calendar.days, "2026-12-15"), ["Long trip (4/4)"]);
+    assert_eq!(lines(&calendar.days, "2026-12-16"), NOTHING);
 }
 
 #[test]
@@ -314,7 +331,7 @@ fn an_event_pinned_to_another_zone_shows_in_local_time() {
     assert_eq!(talk.local.start_date, "2026-12-15");
     assert_eq!(talk.local.start_time.as_deref(), Some("06:00"));
 
-    let days = vault.upcoming().expect("upcoming").days;
+    let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-14"), NOTHING);
     assert_eq!(
         lines(&days, "2026-12-15"),
@@ -339,7 +356,7 @@ fn an_event_is_past_once_it_has_ended() {
     );
 
     // Still listed under today.
-    let days = vault.upcoming().expect("upcoming").days;
+    let days = around_now(&vault);
     assert_eq!(
         lines(&days, "2026-12-14"),
         ["Today", "Breakfast from 08:00 to 09:00"]
@@ -367,7 +384,7 @@ fn switching_a_scope_off_removes_its_events_from_the_list_and_calendar() {
     );
 
     vault.set_scope_visible(&work, false).expect("hide");
-    let days = vault.upcoming().expect("upcoming").days;
+    let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-15"), ["Dentist"]);
     let calendar = vault
         .calendar("2026-12-01", "2026-12-31")
@@ -375,12 +392,12 @@ fn switching_a_scope_off_removes_its_events_from_the_list_and_calendar() {
     assert_eq!(lines(&calendar.days, "2026-12-15"), ["Dentist"]);
 
     vault.set_scope_visible(&work, true).expect("show");
-    let days = vault.upcoming().expect("upcoming").days;
+    let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-15"), ["Dentist", "Offsite"]);
 }
 
 #[test]
-fn the_calendar_covers_the_days_asked_for_and_includes_completed_and_deferred_tasks() {
+fn the_calendar_covers_the_days_asked_for_with_completed_tasks_but_not_deferred_ones() {
     let (_dir, mut vault) = vault();
     add_event(&mut vault, "Trip", None, when("2026-11-29", "2026-12-02"));
     add_task(&mut vault, "open", Some("2026-12-03"), None);
@@ -411,17 +428,17 @@ fn the_calendar_covers_the_days_asked_for_and_includes_completed_and_deferred_ta
     assert_eq!(lines(&calendar.days, "2026-11-30"), ["Trip (2/4)"]);
     assert_eq!(lines(&calendar.days, "2026-12-02"), ["Trip (4/4)"]);
     assert_eq!(lines(&calendar.days, "2026-12-03"), ["open", "done"]);
-    assert_eq!(lines(&calendar.days, "2026-12-30"), ["deferred"]);
+    assert_eq!(
+        lines(&calendar.days, "2026-12-30"),
+        NOTHING,
+        "hidden until its start date"
+    );
 
-    // The upcoming list still leaves both of those out.
-    let total: usize = vault
-        .upcoming()
-        .expect("upcoming")
-        .days
-        .iter()
-        .map(|day| day.entries.len())
-        .sum();
-    assert_eq!(total, 0);
+    vault.set_now(Some(at("2026-12-25T09:00:00+02:00[Europe/Kyiv]")));
+    let calendar = vault
+        .calendar("2026-11-30", "2027-01-10")
+        .expect("calendar");
+    assert_eq!(lines(&calendar.days, "2026-12-30"), ["deferred"]);
 }
 
 #[test]
@@ -464,7 +481,7 @@ fn editing_changes_every_field() {
                 location: "Montreal".into(),
                 scope_id: work.clone(),
                 when: when("2026-12-16", "2026-12-18"),
-                conference: true,
+                event_type: EventType::Conference,
                 conference_status: ConferenceStatus::Submitted,
             },
         )
@@ -475,7 +492,7 @@ fn editing_changes_every_field() {
     assert_eq!(edited.location, "Montreal");
     assert_eq!(edited.scope_id, work);
     assert_eq!(edited.local.end_date, "2026-12-18");
-    assert!(edited.conference);
+    assert_eq!(edited.event_type, EventType::Conference);
     assert_eq!(edited.conference_status, ConferenceStatus::Submitted);
 
     let mut backwards = edit_of(&edited);
@@ -494,7 +511,7 @@ fn the_conference_status_is_set_by_hand_and_only_on_a_conference() {
         .create_event(&NewEvent {
             title: "RustConf".into(),
             when: when("2026-12-16", "2026-12-18"),
-            conference: true,
+            event_type: EventType::Conference,
             ..NewEvent::default()
         })
         .expect("create");
@@ -585,7 +602,7 @@ fn tasks_link_to_an_event_and_are_listed_with_it() {
     );
 
     // A linked task is an ordinary task: it shows on its own due date.
-    let days = vault.upcoming().expect("upcoming").days;
+    let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-15"), ["Submit CFP"]);
 
     // The link can be added and removed in the task editor.
@@ -640,7 +657,7 @@ fn deleting_an_event_takes_its_tasks_and_restoring_brings_back_exactly_those() {
         vault.event(&conference.id),
         Err(Error::NotFound("event"))
     ));
-    let days = vault.upcoming().expect("upcoming").days;
+    let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-15"), ["Unrelated"]);
     assert_eq!(lines(&days, "2026-12-16"), NOTHING);
 

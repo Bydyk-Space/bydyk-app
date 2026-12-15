@@ -4,6 +4,11 @@
   import type { Task } from "#lib/bindings.ts";
   import { shortDate } from "#lib/dates.ts";
   import { drag } from "#lib/drag.svelte.ts";
+  import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
+  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import { Badge } from "./ui/badge/index.ts";
+  import { Button } from "./ui/button/index.ts";
+  import { Checkbox } from "./ui/checkbox/index.ts";
 
   type Props = {
     task: Task;
@@ -76,9 +81,10 @@
 </script>
 
 <li
-  class="row"
-  class:done={task.completed}
-  class:drop-target={dropTarget}
+  class={[
+    "group hover:bg-muted/60 focus-within:bg-muted/60 flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t-2 px-2 py-1 sm:flex-nowrap",
+    dropTarget ? "border-t-primary" : "rounded-md border-t-transparent",
+  ]}
   draggable={!task.completed}
   ondragstart={dragStart}
   ondragend={() => (drag.taskId = null)}
@@ -86,185 +92,65 @@
   ondragleave={() => (dropTarget = false)}
   ondrop={drop}
 >
-  <button
-    class="check"
-    type="button"
-    role="checkbox"
-    aria-checked={task.completed}
+  <Checkbox
+    class="rounded-full"
+    checked={task.completed}
+    onCheckedChange={toggle}
     aria-label={task.completed ? `Mark ${task.title} as not done` : `Complete ${task.title}`}
-    onclick={toggle}
-  ></button>
+  />
 
-  <button class="title" type="button" onclick={() => (app.taskEditor = { mode: "edit", task })}>
+  <button
+    class={[
+      "min-w-0 flex-1 cursor-pointer py-1 text-left wrap-anywhere",
+      task.completed && "text-muted-foreground line-through",
+    ]}
+    type="button"
+    onclick={() => (app.taskEditor = { mode: "edit", task })}
+  >
     {task.title}
   </button>
 
-  <span class="meta">
+  <span
+    class="text-muted-foreground flex basis-full items-center gap-2 pl-6.5 text-xs tabular-nums sm:basis-auto sm:pl-0"
+  >
     {#if task.deferred && task.startDate}
-      <span class="tag">from {shortDate(task.startDate, today)}</span>
+      <Badge variant="outline">from {shortDate(task.startDate, today)}</Badge>
     {/if}
     {#if when}
-      <span class="when" class:overdue={task.overdue} title={entered}>{when}</span>
+      <span class={[task.overdue && "text-destructive font-semibold"]} title={entered}>{when}</span>
     {/if}
     {#if showEvent && task.eventTitle}
-      <span class="tag event" title="Belongs to this event">{task.eventTitle}</span>
+      <Badge variant="secondary" class="max-w-40" title="Belongs to this event">
+        <span class="truncate">{task.eventTitle}</span>
+      </Badge>
     {/if}
     {#if showScope && scopeName}
-      <span class="tag">{scopeName}</span>
+      <Badge variant="outline">{scopeName}</Badge>
     {/if}
   </span>
 
   {#if onmoveup || onmovedown}
-    <span class="moves">
-      <button
-        type="button"
+    <span
+      class="flex gap-0.5 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100"
+    >
+      <Button
+        variant="ghost"
+        size="icon-xs"
         aria-label={`Move ${task.title} up`}
         disabled={!onmoveup}
         onclick={onmoveup}
       >
-        ↑
-      </button>
-      <button
-        type="button"
+        <ArrowUpIcon />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-xs"
         aria-label={`Move ${task.title} down`}
         disabled={!onmovedown}
         onclick={onmovedown}
       >
-        ↓
-      </button>
+        <ArrowDownIcon />
+      </Button>
     </span>
   {/if}
 </li>
-
-<style>
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    min-height: 2.5rem;
-    padding: 0.25rem 0.5rem;
-    border-top: 2px solid transparent;
-    border-radius: var(--radius-small);
-  }
-
-  .row:hover,
-  .row:focus-within {
-    background: var(--sunken);
-  }
-
-  .row.drop-target {
-    border-top-color: var(--accent);
-    border-radius: 0;
-  }
-
-  .check {
-    flex: none;
-    width: 1.125rem;
-    height: 1.125rem;
-    padding: 0;
-    border: 1.5px solid var(--border-strong);
-    border-radius: 50%;
-    background: var(--surface);
-    cursor: pointer;
-  }
-
-  .check:hover {
-    border-color: var(--accent);
-  }
-
-  .check[aria-checked="true"] {
-    border-color: var(--accent);
-    background: var(--accent);
-    box-shadow: inset 0 0 0 2.5px var(--surface);
-  }
-
-  .title {
-    flex: 1;
-    min-width: 0;
-    padding: 0.25rem 0;
-    border: 0;
-    background: none;
-    text-align: left;
-    overflow-wrap: anywhere;
-    cursor: pointer;
-  }
-
-  .done .title {
-    color: var(--text-muted);
-    text-decoration: line-through;
-  }
-
-  .meta {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .when.overdue {
-    color: var(--danger);
-    font-weight: 600;
-  }
-
-  .tag {
-    padding: 0.0625rem 0.4375rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    white-space: nowrap;
-  }
-
-  .tag.event {
-    max-width: 10rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    border-color: transparent;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .moves {
-    flex: none;
-    display: flex;
-    gap: 0.125rem;
-    opacity: 0;
-  }
-
-  .row:hover .moves,
-  .row:focus-within .moves {
-    opacity: 1;
-  }
-
-  .moves button {
-    width: 1.625rem;
-    height: 1.625rem;
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  .moves button:disabled {
-    opacity: 0.35;
-    cursor: default;
-  }
-
-  @media (max-width: 30rem) {
-    .row {
-      flex-wrap: wrap;
-    }
-
-    .meta {
-      flex-basis: 100%;
-      padding-left: 1.75rem;
-    }
-
-    .moves {
-      opacity: 1;
-    }
-  }
-</style>

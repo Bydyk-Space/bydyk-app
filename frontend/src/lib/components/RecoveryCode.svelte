@@ -1,6 +1,8 @@
 <script lang="ts">
   import { app, describeError } from "#lib/app.svelte.ts";
-  import Card from "./Card.svelte";
+  import Stage from "./Stage.svelte";
+  import { Button } from "./ui/button/index.ts";
+  import { Checkbox } from "./ui/checkbox/index.ts";
 
   let { code }: { code: string } = $props();
 
@@ -43,23 +45,26 @@
   }
 </script>
 
-<Card title="Save your recovery code">
+<Stage title="Save your recovery code">
   <p>
     Write this code down or put it in a password manager. You'll need it if this computer's key is
     ever lost, and once on each new device.
   </p>
 
-  <div class="code" aria-label="Recovery code">
+  <div
+    class="bg-muted grid grid-cols-4 gap-x-4 gap-y-2 rounded-lg p-4 text-center font-mono text-base tracking-wider select-all sm:grid-cols-7"
+    aria-label="Recovery code"
+  >
     {#each groups as group, index (index)}
       <span>{group}</span>
     {/each}
   </div>
 
-  <div class="keep">
-    <button class="button" type="button" onclick={copy}>
+  <div class="flex flex-wrap gap-2">
+    <Button variant="outline" onclick={copy}>
       {copied ? "Copied" : "Copy code"}
-    </button>
-    <button class="button" type="button" onclick={saveToFile}>Save to file…</button>
+    </Button>
+    <Button variant="outline" onclick={saveToFile}>Save to file…</Button>
   </div>
   <p class="hint" aria-live="polite">
     {#if savedTo}
@@ -69,64 +74,16 @@
     {/if}
   </p>
 
-  <label class="confirm">
-    <input type="checkbox" bind:checked={saved} />
+  <label class="flex cursor-pointer items-center gap-2">
+    <Checkbox bind:checked={saved} />
     <span>I've saved the recovery code somewhere safe.</span>
   </label>
 
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error-note" role="alert">{error}</p>
   {/if}
 
-  <div class="actions">
-    <button class="button primary" type="button" onclick={finish} disabled={!saved || busy}>
-      Continue
-    </button>
+  <div class="flex justify-end">
+    <Button onclick={finish} disabled={!saved || busy}>Continue</Button>
   </div>
-</Card>
-
-<style>
-  .code {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(4.25rem, 1fr));
-    gap: 0.5rem 0.75rem;
-    padding: 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--sunken);
-    font-family: var(--font-mono);
-    font-size: 1.0625rem;
-    letter-spacing: 0.08em;
-    text-align: center;
-    user-select: all;
-  }
-
-  .keep {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-
-  .hint {
-    overflow-wrap: anywhere;
-  }
-
-  .confirm {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.625rem;
-    cursor: pointer;
-  }
-
-  .confirm input {
-    width: 1.0625rem;
-    height: 1.0625rem;
-    margin: 0.2rem 0 0;
-    accent-color: var(--accent);
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-  }
-</style>
+</Stage>

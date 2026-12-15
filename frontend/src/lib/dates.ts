@@ -67,6 +67,11 @@ export function dateRange(from: string, to: string, today: string): string {
   return from === to ? year.format(toDate(from)) : year.formatRange(toDate(from), toDate(to));
 }
 
+/** "14 Dec 2026", for showing a chosen date in a field. */
+export function mediumDate(day: string): string {
+  return withYear.format(toDate(day));
+}
+
 /** "Monday 14 December", for naming a day to a screen reader. */
 export function longDate(day: string): string {
   return fullDate.format(toDate(day));
@@ -75,6 +80,25 @@ export function longDate(day: string): string {
 /** Today on this computer's calendar, as `YYYY-MM-DD`. Only a starting value for date fields. */
 export function localToday(): string {
   return toDay(new Date());
+}
+
+// ----------------------------------------------------------------- weeks
+
+/** The first and last day of the week that contains `day`, for weeks that start on `first`. */
+export function weekRange(day: string, first: number): { from: string; to: string } {
+  const lead = (toDate(day).getDay() - first + 7) % 7;
+  const from = addDays(day, -lead);
+  return { from, to: addDays(from, 6) };
+}
+
+/** "Dec 14 – 20, 2026": a run of days as a heading. */
+export function periodTitle(from: string, to: string): string {
+  return withYear.formatRange(toDate(from), toDate(to));
+}
+
+/** "Mon": the short weekday name of a day. */
+export function weekdayName(day: string): string {
+  return weekdayShort.format(toDate(day));
 }
 
 // ---------------------------------------------------------------- months
@@ -94,8 +118,8 @@ export function shiftMonth(month: string, by: number): string {
 }
 
 /** A week-start setting as `Date.getDay` numbers weekdays (0 = Sunday). */
-export function weekdayNumber(weekStart: "monday" | "sunday" | "saturday"): number {
-  return { sunday: 0, monday: 1, saturday: 6 }[weekStart];
+export function weekdayNumber(weekStart: "monday" | "sunday" | "saturday"): 0 | 1 | 6 {
+  return ({ sunday: 0, monday: 1, saturday: 6 } as const)[weekStart];
 }
 
 /** Short weekday names for a week that starts on `first`: "Mon", "Tue", ... */

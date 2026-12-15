@@ -6,7 +6,9 @@ import ts from "typescript-eslint";
 
 export default ts.config(
   {
-    ignores: ["build/", ".svelte-kit/", "src/lib/bindings.ts"],
+    // The ui folder holds shadcn-svelte components, added and updated by its
+    // CLI. They are type-checked, but kept as the CLI writes them.
+    ignores: ["build/", ".svelte-kit/", "src/lib/bindings.ts", "src/lib/components/ui/"],
   },
   js.configs.recommended,
   ...ts.configs.recommended,

@@ -132,7 +132,7 @@ pub(crate) fn set(conn: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// Scopes switched off in the upcoming list, as a JSON array of ids.
+/// Scopes switched off in the calendar, as a JSON array of ids.
 pub(crate) fn hidden_scopes(conn: &Connection) -> Result<Vec<String>> {
     Ok(get(conn, HIDDEN_SCOPES)?
         .and_then(|text| serde_json::from_str(&text).ok())

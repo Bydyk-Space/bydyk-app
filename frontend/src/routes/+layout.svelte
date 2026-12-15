@@ -2,16 +2,19 @@
   import "../app.css";
 
   import { onMount, type Snippet } from "svelte";
+  import { resolve } from "$app/paths";
   import { app } from "#lib/app.svelte.ts";
   import { commands } from "#lib/bindings.ts";
-  import Card from "#lib/components/Card.svelte";
   import EventEditor from "#lib/components/EventEditor.svelte";
   import RecoveryCode from "#lib/components/RecoveryCode.svelte";
   import Sidebar from "#lib/components/Sidebar.svelte";
+  import Stage from "#lib/components/Stage.svelte";
   import TaskEditor from "#lib/components/TaskEditor.svelte";
-  import Toast from "#lib/components/Toast.svelte";
+  import { Button } from "#lib/components/ui/button/index.ts";
+  import { Toaster } from "#lib/components/ui/sonner/index.ts";
   import Unlock from "#lib/components/Unlock.svelte";
   import Welcome from "#lib/components/Welcome.svelte";
+  import { ModeWatcher } from "mode-watcher";
 
   let { children }: { children: Snippet } = $props();
 
@@ -44,14 +47,17 @@
   });
 </script>
 
+<!-- Keeps the light or dark class on the page in step with the theme setting. -->
+<ModeWatcher />
+
 {#if app.fatal}
-  <Card title="Daybook can't start">
-    <p class="error" role="alert">{app.fatal}</p>
+  <Stage title="Daybook can't start">
+    <p class="error-note" role="alert">{app.fatal}</p>
     <p class="hint">Your data has not been changed.</p>
-  </Card>
+  </Stage>
 {:else if app.status === null}
   <!-- Waiting for the first status; normally a few milliseconds. -->
-  <div class="splash" aria-busy="true"></div>
+  <div class="h-full" aria-busy="true"></div>
 {:else if app.status.state === "firstRun"}
   <Welcome needsPassphrase={app.status.needsPassphrase} />
 {:else if app.status.state === "locked"}
@@ -59,116 +65,48 @@
 {:else if app.recoveryCode !== null}
   <RecoveryCode code={app.recoveryCode} />
 {:else}
-  <div class="shell" class:drawer-open={drawerOpen}>
-    <header class="topbar">
-      <button
-        class="button"
-        type="button"
+  <div
+    class="grid h-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-1"
+  >
+    <!-- On narrow windows the sidebar is a drawer opened from this bar. -->
+    <header class="flex items-center gap-3 border-b px-3 py-2 font-semibold md:hidden">
+      <Button
+        variant="outline"
+        size="sm"
         aria-expanded={drawerOpen}
         aria-controls="sidebar"
         onclick={() => (drawerOpen = !drawerOpen)}
       >
         Menu
-      </button>
-      <span>Daybook</span>
+      </Button>
+      <a href={resolve("/")} title="Calendar">Daybook</a>
     </header>
 
-    <div class="sidebar" id="sidebar">
+    <div
+      id="sidebar"
+      class={[
+        "fixed inset-y-0 left-0 z-40 min-h-0 w-60 max-w-[85vw] transition-transform md:static md:z-auto md:w-auto md:max-w-none md:translate-x-0 motion-reduce:transition-none",
+        drawerOpen ? "translate-x-0" : "invisible -translate-x-full md:visible",
+      ]}
+    >
       <Sidebar onnavigate={() => (drawerOpen = false)} />
     </div>
-    <button
-      class="scrim"
-      type="button"
-      aria-label="Close menu"
-      tabindex="-1"
-      onclick={() => (drawerOpen = false)}
-    ></button>
+    {#if drawerOpen}
+      <button
+        class="fixed inset-0 z-30 bg-black/40 md:hidden"
+        type="button"
+        aria-label="Close menu"
+        tabindex="-1"
+        onclick={() => (drawerOpen = false)}
+      ></button>
+    {/if}
 
-    <main class="content">
+    <main class="min-h-0 overflow-y-auto p-4 md:px-8 md:py-6">
       {@render children()}
     </main>
   </div>
   <EventEditor />
   <TaskEditor />
-  <Toast />
 {/if}
 
-<style>
-  .splash {
-    height: 100%;
-  }
-
-  .shell {
-    height: 100%;
-    display: grid;
-    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  .topbar,
-  .scrim {
-    display: none;
-  }
-
-  .sidebar {
-    min-height: 0;
-  }
-
-  .content {
-    min-height: 0;
-    overflow-y: auto;
-    padding: 1.5rem 2rem;
-  }
-
-  @media (max-width: 45rem) {
-    .shell {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-    }
-
-    .topbar {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      padding: 0.5rem 0.75rem;
-      border-bottom: 1px solid var(--border);
-      font-weight: 650;
-    }
-
-    .sidebar {
-      position: fixed;
-      inset: 0 auto 0 0;
-      z-index: 2;
-      width: min(var(--sidebar-width), 85vw);
-      transform: translateX(-100%);
-      visibility: hidden;
-      transition:
-        transform 0.18s ease,
-        visibility 0.18s;
-    }
-
-    .drawer-open .sidebar {
-      transform: none;
-      visibility: visible;
-    }
-
-    .drawer-open .scrim {
-      display: block;
-      position: fixed;
-      inset: 0;
-      z-index: 1;
-      border: 0;
-      background: rgb(0 0 0 / 0.35);
-    }
-
-    .content {
-      padding: 1rem;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .sidebar {
-      transition: none;
-    }
-  }
-</style>
+<Toaster position="bottom-center" />

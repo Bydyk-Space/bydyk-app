@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
-use crate::agenda::{self, Calendar, Upcoming};
+use crate::agenda::{self, Calendar};
 use crate::changes::{self, Writer};
 use crate::dates::Now;
 use crate::error::{Error, Result};
@@ -275,8 +275,7 @@ impl Vault {
         self.write(|w| scopes::restore(w, id))
     }
 
-    /// Switches a scope on or off in the upcoming list and the calendar. A
-    /// device-local setting.
+    /// Switches a scope on or off in the calendar. A device-local setting.
     pub fn set_scope_visible(&mut self, id: &str, visible: bool) -> Result<()> {
         let conn = &self.opened()?.conn;
         scopes::require_live(conn, id)?;
@@ -287,13 +286,6 @@ impl Vault {
 
     pub fn task(&self, id: &str) -> Result<Task> {
         tasks::get(&self.opened()?.conn, id, &self.now())
-    }
-
-    /// Overdue tasks, then today and the next seven days.
-    pub fn upcoming(&self) -> Result<Upcoming> {
-        let conn = &self.opened()?.conn;
-        let hidden = settings::hidden_scopes(conn)?;
-        agenda::upcoming(conn, &hidden, &self.now())
     }
 
     /// The days `from..=to` (`YYYY-MM-DD`) with their tasks and events.

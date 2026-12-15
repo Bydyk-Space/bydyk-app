@@ -45,7 +45,7 @@ pub struct Task {
     pub due: Option<Due>,
     /// The due date in the user's current time zone.
     pub local_due: Option<LocalDue>,
-    /// `YYYY-MM-DD`. The task stays out of the upcoming list before this day.
+    /// `YYYY-MM-DD`. The task stays out of the calendar before this day.
     pub start_date: Option<String>,
     pub completed: bool,
     /// Open and past its due date or time.
@@ -66,7 +66,7 @@ pub struct NewTask {
     /// Defaults to the Inbox.
     pub scope_id: Option<String>,
     pub due: Option<Due>,
-    /// `YYYY-MM-DD`. The task stays out of the upcoming list before this day.
+    /// `YYYY-MM-DD`. The task stays out of the calendar before this day.
     pub start_date: Option<String>,
     /// Plain text.
     pub notes: Option<String>,

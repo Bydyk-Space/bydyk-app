@@ -2,7 +2,7 @@
 
 Status: agreed baseline, 14 December 2026; events revised 15 December 2026 (no repeating events). Items under "Open questions" are not yet decided.
 
-Daybook is a local-first desktop app for task management and calendar planning. Tasks are the centre of the app; the calendar and external calendars feed into one unified list of what is coming up.
+Daybook is a local-first desktop app for task management and calendar planning. Tasks and events share one calendar, shown a week or a month at a time, and external calendars feed into it.
 
 ## Product
 
@@ -21,6 +21,7 @@ Daybook is a local-first desktop app for task management and calendar planning. 
 | -------- | ---------------------------------------------------------------------------------------------------------- |
 | Shell    | Tauri 2.                                                                                                   |
 | Frontend | Svelte + TypeScript (SvelteKit in static single-page mode). Renders and collects input only.               |
+| UI kit   | shadcn-svelte components (Bits UI, Tailwind 4, Lucide icons, Inter font bundled with the app).             |
 | Core     | Rust. Owns all SQL, validation, repeat rules, reminders and later sync. The frontend calls typed commands. |
 | Storage  | SQLite with SQLCipher encryption, through `rusqlite`.                                                      |
 
@@ -45,7 +46,7 @@ Daybook has three kinds of things the user creates: scopes, tasks and events. Th
 | Scope              | Required; defaults to Inbox.                                                                                                                                        |
 | Done state         | Open or completed, with completion time.                                                                                                                            |
 | Due                | A date, optionally with a time, optionally pinned to a time zone. A deadline entered as "23:59 in another zone" is stored in that zone and displayed in local time. |
-| Start / defer date | The task stays out of the unified list until this date.                                                                                                             |
+| Start / defer date | The task stays out of the calendar until this date.                                                                                                                 |
 | Notes              | Plain text.                                                                                                                                                         |
 | Order              | Manual position within its scope, stored as numbered positions (0, 1, 2, ...).                                                                                      |
 | Linked event       | Optional; at most one. See "Links".                                                                                                                                 |
@@ -57,11 +58,12 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 ### Events
 
 - Daybook has its own events: title, scope, when, location, notes (plain text).
-- An event is either all-day, covering one or more whole days, or timed, running from a start date and time to an end date and time. Timed events can be pinned to a time zone the same way a task's due time can; they are stored as entered and shown in local time.
+- An event has a start and an end, each a date with an optional time. Start and end either both have a time or neither does: without times the event is all-day, covering one or more whole days; with times it runs from the start date and time to the end date and time. The editor always shows date and time for both; setting one time fills in the other. Timed events can be pinned to a time zone the same way a task's due time can; they are stored as entered and shown in local time.
 - An event that ends at midnight is not shown on the day that starts then.
 - Events do not repeat. (Decided 15 December 2026; repeating events were in the earlier baseline.)
-- An event can be marked as a conference. Only conference events show a status: `attending` (the starting value), `CFP submitted`, `speaking` (the proposal was accepted), `CFP rejected`.
-- The status is a manual control on the event, in its editor and on its row in the unified list. Nothing sets it automatically, and it is not connected to any task.
+- An event has a type: meeting, appointment, conference or other (the starting value). The list is fixed in the app and can grow.
+- Only a conference shows a conference status: `attending` (the starting value), `CFP submitted`, `speaking` (the proposal was accepted), `CFP rejected`.
+- The status is a manual control in the event's editor. Nothing sets it automatically, and it is not connected to any task.
 
 ### Links between tasks and events
 
@@ -83,11 +85,11 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 
 A conference is tracked with the pieces above and nothing else:
 
-1. A multi-day event marked as a conference, in whichever scope fits.
+1. A multi-day event of type conference, in whichever scope fits.
 2. Linked tasks for the work around it: a CFP task due at the CFP closing time (with its time zone), writing the abstract, booking travel.
 3. The conference status on the event, changed by hand: attending, then CFP submitted, then speaking if the proposal is accepted.
 
-Both the conference dates and the CFP deadline appear in the unified list and on the calendar.
+Both the conference dates and the CFP deadline appear on the calendar.
 
 ### External calendars
 
@@ -99,25 +101,26 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 
 ## Views
 
-### Unified list (home)
+### Calendar (home)
 
-- One rolling list: overdue tasks first, then today, tomorrow, and the following seven days.
-- It mixes tasks (by due date), Daybook events, external events, conference dates and CFP deadlines.
-- Scope toggles filter it. Switching a scope off removes that scope's tasks, events and feeds from the list; switching it on adds them back.
+The calendar is the main view; there is no separate list of upcoming items. (Decided 15 December 2026; the earlier baseline had a rolling "Upcoming" list as the home view.)
+
+- Two layouts of the same days: a **week** (the default) and a **month**.
+  - Week: seven day columns, each listing that day's events and tasks in full. A task can be completed in place. On a narrow window the days stack under one another.
+  - Month: a grid of whole weeks with one short line per item.
+- Getting around: previous and next (a week or a month at a time), Today, and a date picker that jumps to the week or month containing any chosen day. Going to a scope and back returns to the same week or month.
+- The week starts on Monday unless changed in Settings to Sunday or Saturday; the setting is kept per device.
+- It mixes tasks (on their due date), Daybook events (on every day they cover), external events, conference dates and CFP deadlines.
+- The sidebar lists the scopes, Trash and Settings. The calendar has no entry of its own: it is what opens, and the app's name at the top of the sidebar leads back to it.
+- Scope toggles in the sidebar filter it. Switching a scope off removes that scope's tasks, events and feeds; switching it on adds them back.
 - Only tasks with a due date appear here. A task without one is found in its scope.
-- Tasks with a start date in the future are hidden until that date.
+- Tasks with a start date in the future are hidden until that date. Completed tasks stay on their day, struck through.
 - Within a day: first events with no start time that day (all-day events, and later days of an event that began earlier), by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by scope (Inbox first, then scopes in their order), each group in manual order.
-- An event that spans several days is listed under each day it covers, marked "day 2 of 3". Its start time shows on its first day and its end time on its last.
-- A task whose time has passed today stays under today, marked overdue. Tasks from earlier days are in the overdue section. Events are never overdue; one that has ended today stays under today, dimmed.
+- An event that spans several days is shown on each day it covers, as one bar across the days, marked "day 2 of 3" in the week layout. Its start time shows on its first day and its end time on its last.
+- An overdue task stays on the day it was due, marked red; there is no separate overdue section, so tasks overdue from earlier weeks are seen by going back or in their scope. Events are never overdue; one that has ended is dimmed.
+- Every day has an add button for a new task or event on that day; clicking an item opens it.
 - Dragging a task onto another day changes its date and keeps its time. Reordering is done in the scope view. Dragging never changes a task's scope.
-
-### Calendar
-
-- A month grid of whole weeks. The week starts on Monday unless changed in Settings to Sunday or Saturday; the setting is kept per device.
-- Shows Daybook events on every day they cover, external events, and tasks on their due date. Unlike the unified list it also shows completed tasks and tasks still before their start date.
-- The same scope toggles apply.
-- Clicking a day adds an event there; clicking an item opens it; dragging a task to another day reschedules it.
-- Week and day views are not in the first release.
+- A day view and an hour grid are not in the first release.
 
 ### Scope view
 
@@ -149,7 +152,7 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 ## Out of scope for the first release
 
 - Subtasks, tags, recurring tasks, task priority.
-- Repeating events; week and day calendar views.
+- Repeating events; a day view and an hour grid in the calendar.
 - Any connection between a conference's status and its tasks.
 - Writing to external calendars; sign-in integrations with Google, Microsoft or CalDAV.
 - Sharing, collaboration, multiple users.

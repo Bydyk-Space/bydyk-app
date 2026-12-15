@@ -1,77 +1,40 @@
 <script lang="ts">
+  import PlusIcon from "@lucide/svelte/icons/plus";
   import { app } from "#lib/app.svelte.ts";
-  import IconButton from "./IconButton.svelte";
+  import { Button } from "./ui/button/index.ts";
+  import * as DropdownMenu from "./ui/dropdown-menu/index.ts";
 
-  // The plus button on pages that show both tasks and events: it opens a
-  // two-item menu, and each item opens that kind's dialog.
-  let { date }: { /** `YYYY-MM-DD` the new item starts on, if any. */ date: string | null } =
-    $props();
-
-  let open = $state(false);
-  let wrapper = $state<HTMLElement>();
-
-  function newTask() {
-    open = false;
-    app.taskEditor = { mode: "new", scopeId: null, date };
-  }
-
-  function newEvent() {
-    open = false;
-    app.eventEditor = { mode: "new", date };
-  }
-
-  function clickAway(event: MouseEvent) {
-    if (open && wrapper && !wrapper.contains(event.target as Node)) open = false;
-  }
-
-  function keydown(event: KeyboardEvent) {
-    if (open && event.key === "Escape") open = false;
-  }
+  // A plus button that opens a two-item menu; each item opens the dialog for
+  // a new task or a new event on `date`.
+  let {
+    date,
+    label = "Add task or event",
+    size = "icon-sm",
+    class: className,
+  }: {
+    /** `YYYY-MM-DD` the new item starts on, if any. */
+    date: string | null;
+    /** What the button does, for screen readers and the tooltip. */
+    label?: string;
+    size?: "icon-sm" | "icon-xs";
+    class?: string;
+  } = $props();
 </script>
 
-<svelte:window onclick={clickAway} onkeydown={keydown} />
-
-<span class="wrapper" bind:this={wrapper}>
-  <IconButton icon="plus" label="Add task or event" onclick={() => (open = !open)} />
-  {#if open}
-    <span class="menu" role="menu" aria-label="Add">
-      <button type="button" role="menuitem" onclick={newTask}>Task</button>
-      <button type="button" role="menuitem" onclick={newEvent}>Event</button>
-    </span>
-  {/if}
-</span>
-
-<style>
-  .wrapper {
-    position: relative;
-    display: inline-flex;
-  }
-
-  .menu {
-    position: absolute;
-    top: calc(100% + 0.25rem);
-    left: 0;
-    z-index: 1;
-    display: grid;
-    min-width: 7rem;
-    padding: 0.25rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
-  }
-
-  .menu button {
-    padding: 0.375rem 0.625rem;
-    border: 0;
-    border-radius: var(--radius-small);
-    background: none;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .menu button:hover,
-  .menu button:focus-visible {
-    background: var(--sunken);
-  }
-</style>
+<DropdownMenu.Root>
+  <DropdownMenu.Trigger>
+    {#snippet child({ props })}
+      <Button {...props} variant="ghost" {size} class={className} aria-label={label} title={label}>
+        <PlusIcon />
+      </Button>
+    {/snippet}
+  </DropdownMenu.Trigger>
+  <DropdownMenu.Content align="start">
+    <DropdownMenu.Item onSelect={() => (app.taskEditor = { mode: "new", scopeId: null, date })}>
+      Task
+    </DropdownMenu.Item>
+    <DropdownMenu.Item onSelect={() => (app.eventEditor = { mode: "new", date })}>
+      Event
+    </DropdownMenu.Item>
+  </DropdownMenu.Content>
+</DropdownMenu.Root>

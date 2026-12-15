@@ -2,6 +2,9 @@
 // ready) plus the little data the shell needs. All rules live in Rust; this
 // only calls commands and holds what they return.
 
+import { setMode } from "mode-watcher";
+import { toast } from "svelte-sonner";
+
 import {
   commands,
   type CommandError,
@@ -54,31 +57,19 @@ export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const THEME_HINT_KEY = "daybook.theme";
+/** How long a message stays before it goes away by itself. */
+const TOAST_MS = 8000;
 
-function applyTheme(theme: Theme) {
-  const root = document.documentElement;
-  if (theme === "system") {
-    delete root.dataset.theme;
-  } else {
-    root.dataset.theme = theme;
-  }
-  try {
-    localStorage.setItem(THEME_HINT_KEY, theme);
-  } catch {
-    // The hint only avoids a flash at startup; the setting is saved in Rust.
+/**
+ * Keeps a dialog open when the click that landed outside it was on a message,
+ * so Undo can be used without losing what is open. For a dialog's
+ * `onInteractOutside`.
+ */
+export function keepOpenForToast(event: PointerEvent) {
+  if (event.target instanceof Element && event.target.closest("[data-sonner-toaster]")) {
+    event.preventDefault();
   }
 }
-
-/** A short message at the bottom of the window, optionally with an Undo action. */
-export type Toast = {
-  message: string;
-  kind: "info" | "error";
-  undo?: () => Promise<unknown>;
-};
-
-/** The places a message can be shown: the page, or inside one of the two editor dialogs. */
-export type ToastLayer = "page" | "event" | "task";
 
 /** What the task dialog is doing: changing a task, or adding one that starts from these values. */
 export type TaskEditorState =
@@ -100,22 +91,10 @@ class App {
   recoveryCode = $state<string | null>(null);
   /** Goes up after every change to the data; views reload when it does. */
   revision = $state(0);
-  toast = $state<Toast | null>(null);
   /** Set while the task dialog is open. */
   taskEditor = $state<TaskEditorState | null>(null);
   /** Set while the event dialog is open. */
   eventEditor = $state<EventEditorState | null>(null);
-
-  /**
-   * Where a message has to appear to be seen and clicked: an open dialog
-   * blocks everything outside itself, so the message goes inside the topmost
-   * one. The task dialog can open on top of the event dialog.
-   */
-  get toastLayer(): ToastLayer {
-    if (this.taskEditor) return "task";
-    if (this.eventEditor) return "event";
-    return "page";
-  }
 
   async load() {
     if (!("__TAURI_INTERNALS__" in window)) {
@@ -154,7 +133,7 @@ class App {
 
   async setTheme(theme: Theme) {
     this.settings = await call(commands.setTheme(theme));
-    applyTheme(this.settings.theme);
+    setMode(this.settings.theme);
   }
 
   async setWeekStart(weekStart: WeekStart) {
@@ -173,12 +152,16 @@ class App {
     this.revision += 1;
   }
 
+  /** Shows a short message at the bottom of the window, optionally with an Undo action. */
   notify(message: string, undo?: () => Promise<unknown>) {
-    this.toast = { message, kind: "info", undo };
+    toast(message, {
+      duration: TOAST_MS,
+      action: undo ? { label: "Undo", onClick: () => void undo() } : undefined,
+    });
   }
 
   fail(error: unknown) {
-    this.toast = { message: describeError(error), kind: "error" };
+    toast.error(describeError(error), { duration: TOAST_MS });
   }
 
   /** Takes a new status and, once ready, loads what the shell shows. */
@@ -190,7 +173,7 @@ class App {
       ]);
       this.scopes = scopes;
       this.settings = settings;
-      applyTheme(settings.theme);
+      setMode(settings.theme);
       if (!status.recoveryCodeAcknowledged && this.recoveryCode === null) {
         this.recoveryCode = await call(commands.recoveryCode());
       }

@@ -1,8 +1,9 @@
-//! Scopes, tasks, the upcoming list and the Trash, driven through the vault.
+//! Scopes, tasks, how tasks show in the calendar, and the Trash, driven
+//! through the vault.
 
 #![expect(clippy::expect_used, reason = "tests fail by panicking")]
 
-use engine::agenda::{Entry, Upcoming};
+use engine::agenda::Entry;
 use engine::dates::{Due, Now};
 use engine::ids::INBOX_SCOPE_ID;
 use engine::keystore::MemoryKeyStore;
@@ -76,43 +77,70 @@ fn titles(tasks: &[Task]) -> Vec<&str> {
     tasks.iter().map(|task| task.title.as_str()).collect()
 }
 
-fn day<'a>(upcoming: &'a Upcoming, date: &str) -> Vec<&'a str> {
-    upcoming
+/// What the calendar shows on one day, as titles. Any day of the three weeks
+/// around "now" can be asked for.
+fn day(vault: &Vault, date: &str) -> Vec<String> {
+    vault
+        .calendar("2026-12-07", "2026-12-27")
+        .expect("calendar")
         .days
         .iter()
         .find(|day| day.date == date)
-        .expect("the day is in the list")
+        .expect("the day is in the calendar")
         .entries
         .iter()
         .map(|entry| match entry {
-            Entry::Task { task } => task.title.as_str(),
-            Entry::Event { event, .. } => event.title.as_str(),
+            Entry::Task { task } => task.title.clone(),
+            Entry::Event { event, .. } => event.title.clone(),
         })
         .collect()
 }
 
 #[test]
-fn the_upcoming_list_groups_tasks_by_day() {
+fn the_calendar_puts_each_task_on_its_due_day() {
     let (_dir, mut vault) = vault();
     add(&mut vault, "last week", None, due("2026-12-07"));
     add(&mut vault, "yesterday", None, due("2026-12-13"));
     add(&mut vault, "today", None, due("2026-12-14"));
     add(&mut vault, "tomorrow", None, due("2026-12-15"));
     add(&mut vault, "in a week", None, due("2026-12-21"));
-    add(&mut vault, "in eight days", None, due("2026-12-22"));
     add(&mut vault, "no date", None, None);
     let done = add(&mut vault, "done", None, due("2026-12-14"));
     vault.set_task_completed(&done.id, true).expect("complete");
 
-    let upcoming = vault.upcoming().expect("upcoming");
-    assert_eq!(upcoming.today, "2026-12-14");
-    assert_eq!(titles(&upcoming.overdue), ["last week", "yesterday"]);
-    assert_eq!(upcoming.days.len(), 8, "today and the seven days after it");
-    assert_eq!(day(&upcoming, "2026-12-14"), ["today"]);
-    assert_eq!(day(&upcoming, "2026-12-15"), ["tomorrow"]);
-    assert_eq!(day(&upcoming, "2026-12-16"), [] as [&str; 0]);
-    assert_eq!(day(&upcoming, "2026-12-21"), ["in a week"]);
-    assert!(upcoming.overdue.iter().all(|task| task.overdue));
+    let calendar = vault
+        .calendar("2026-12-07", "2026-12-21")
+        .expect("calendar");
+    assert_eq!(calendar.today, "2026-12-14");
+    assert_eq!(calendar.days.len(), 15);
+
+    // An overdue task stays on the day it was due.
+    assert_eq!(day(&vault, "2026-12-07"), ["last week"]);
+    assert_eq!(day(&vault, "2026-12-13"), ["yesterday"]);
+    // A completed task stays on its day too.
+    assert_eq!(day(&vault, "2026-12-14"), ["today", "done"]);
+    assert_eq!(day(&vault, "2026-12-15"), ["tomorrow"]);
+    assert_eq!(day(&vault, "2026-12-16"), [] as [&str; 0]);
+    assert_eq!(day(&vault, "2026-12-21"), ["in a week"]);
+
+    let overdue: Vec<(String, bool)> = calendar
+        .days
+        .iter()
+        .flat_map(|day| &day.entries)
+        .filter_map(|entry| match entry {
+            Entry::Task { task } => Some((task.title.clone(), task.overdue)),
+            Entry::Event { .. } => None,
+        })
+        .filter(|(_, overdue)| *overdue)
+        .collect();
+    assert_eq!(
+        overdue,
+        [
+            ("last week".to_string(), true),
+            ("yesterday".to_string(), true)
+        ],
+        "only open tasks from before today are overdue"
+    );
 }
 
 #[test]
@@ -144,9 +172,8 @@ fn a_day_lists_timed_tasks_first_then_untimed_by_scope_in_manual_order() {
     let top = first_in_work.first().expect("a task");
     vault.move_task(&work_2.id, Some(&top.id)).expect("move up");
 
-    let upcoming = vault.upcoming().expect("upcoming");
     assert_eq!(
-        day(&upcoming, today),
+        day(&vault, today),
         [
             "work 11:30",
             "home 15:00",
@@ -176,10 +203,8 @@ fn a_timed_task_is_overdue_once_its_time_has_passed() {
     assert!(early.overdue, "it is 10:00");
     assert!(!late.overdue);
 
-    // Both still sit under today, not in the overdue section.
-    let upcoming = vault.upcoming().expect("upcoming");
-    assert_eq!(day(&upcoming, "2026-12-14"), ["09:00", "18:00"]);
-    assert_eq!(titles(&upcoming.overdue), [] as [&str; 0]);
+    // Both sit under today.
+    assert_eq!(day(&vault, "2026-12-14"), ["09:00", "18:00"]);
 }
 
 #[test]
@@ -201,23 +226,19 @@ fn a_deadline_pinned_to_another_zone_shows_in_local_time() {
         Some("Etc/GMT+12")
     );
 
-    let upcoming = vault.upcoming().expect("upcoming");
-    assert_eq!(day(&upcoming, "2026-12-14"), [] as [&str; 0]);
-    assert_eq!(day(&upcoming, "2026-12-15"), ["Submit CFP"]);
+    assert_eq!(day(&vault, "2026-12-14"), [] as [&str; 0]);
+    assert_eq!(day(&vault, "2026-12-15"), ["Submit CFP"]);
 }
 
 #[test]
-fn a_deferred_task_stays_out_of_upcoming_until_its_start_date() {
+fn a_deferred_task_stays_out_of_the_calendar_until_its_start_date() {
     let (_dir, mut vault) = vault();
     let task = add(&mut vault, "later", None, due("2026-12-16"));
     let mut edit = edit_of(&task);
     edit.start_date = Some("2026-12-15".into());
     let task = vault.update_task(&task.id, &edit).expect("update");
     assert!(task.deferred);
-    assert_eq!(
-        day(&vault.upcoming().expect("upcoming"), "2026-12-16"),
-        [] as [&str; 0]
-    );
+    assert_eq!(day(&vault, "2026-12-16"), [] as [&str; 0]);
 
     // It is still in its scope.
     assert_eq!(
@@ -226,24 +247,18 @@ fn a_deferred_task_stays_out_of_upcoming_until_its_start_date() {
     );
 
     vault.set_now(Some(at("2026-12-15T08:00:00+02:00[Europe/Kyiv]")));
-    assert_eq!(
-        day(&vault.upcoming().expect("upcoming"), "2026-12-16"),
-        ["later"]
-    );
+    assert_eq!(day(&vault, "2026-12-16"), ["later"]);
 }
 
 #[test]
-fn switching_a_scope_off_removes_its_tasks_from_upcoming() {
+fn switching_a_scope_off_removes_its_tasks_from_the_calendar() {
     let (_dir, mut vault) = vault();
     let work = vault.create_scope("Work").expect("scope");
     add(&mut vault, "inbox task", None, due("2026-12-14"));
     add(&mut vault, "work task", Some(&work), due("2026-12-14"));
 
     vault.set_scope_visible(&work, false).expect("hide");
-    assert_eq!(
-        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
-        ["inbox task"]
-    );
+    assert_eq!(day(&vault, "2026-12-14"), ["inbox task"]);
     let scopes = vault.scopes().expect("scopes");
     assert_eq!(
         scopes
@@ -254,10 +269,7 @@ fn switching_a_scope_off_removes_its_tasks_from_upcoming() {
     );
 
     vault.set_scope_visible(&work, true).expect("show");
-    assert_eq!(
-        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
-        ["inbox task", "work task"]
-    );
+    assert_eq!(day(&vault, "2026-12-14"), ["inbox task", "work task"]);
 }
 
 #[test]
@@ -457,10 +469,7 @@ fn completing_hides_a_task_and_can_be_undone() {
     );
 
     vault.set_task_completed(&task.id, false).expect("reopen");
-    assert_eq!(
-        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
-        ["pay invoice"]
-    );
+    assert_eq!(day(&vault, "2026-12-14"), ["pay invoice"]);
     assert_eq!(
         vault
             .scopes()
@@ -478,10 +487,7 @@ fn a_deleted_task_goes_to_the_trash_and_can_be_restored() {
     let task = add(&mut vault, "old idea", None, due("2026-12-14"));
 
     vault.delete_task(&task.id).expect("delete");
-    assert_eq!(
-        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
-        [] as [&str; 0]
-    );
+    assert_eq!(day(&vault, "2026-12-14"), [] as [&str; 0]);
     assert!(matches!(vault.task(&task.id), Err(Error::NotFound("task"))));
     let trash = vault.trash().expect("trash");
     assert_eq!(trash.tasks.len(), 1);
@@ -525,10 +531,7 @@ fn deleting_a_scope_takes_its_tasks_and_restoring_brings_back_exactly_those() {
             .collect::<Vec<_>>(),
         ["Inbox"]
     );
-    assert_eq!(
-        day(&vault.upcoming().expect("upcoming"), "2026-12-14"),
-        [] as [&str; 0]
-    );
+    assert_eq!(day(&vault, "2026-12-14"), [] as [&str; 0]);
 
     // The Trash shows the scope once, with its task count, and the task that
     // was deleted on its own separately.

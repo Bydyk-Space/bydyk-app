@@ -1,23 +1,77 @@
 <script lang="ts">
+  import { parseDate } from "@internationalized/date";
+  import CalendarDaysIcon from "@lucide/svelte/icons/calendar-days";
+  import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
+  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import { rescheduleTask } from "#lib/actions.ts";
   import { app, call } from "#lib/app.svelte.ts";
-  import { commands, type Upcoming } from "#lib/bindings.ts";
+  import { commands, type Calendar as CalendarDays } from "#lib/bindings.ts";
+  import { calendar as shown, type CalendarView } from "#lib/calendar.svelte.ts";
   import AddMenu from "#lib/components/AddMenu.svelte";
-  import EventRow from "#lib/components/EventRow.svelte";
-  import TaskRow from "#lib/components/TaskRow.svelte";
-  import { dayName, shortDate } from "#lib/dates.ts";
+  import CalendarEvent from "#lib/components/CalendarEvent.svelte";
+  import CalendarTask from "#lib/components/CalendarTask.svelte";
+  import Segments from "#lib/components/Segments.svelte";
+  import { Button } from "#lib/components/ui/button/index.ts";
+  import { Calendar } from "#lib/components/ui/calendar/index.ts";
+  import * as Popover from "#lib/components/ui/popover/index.ts";
+  import {
+    addDays,
+    dayOfMonth,
+    localToday,
+    longDate,
+    monthGrid,
+    monthTitle,
+    periodTitle,
+    shiftMonth,
+    weekdayName,
+    weekdayNames,
+    weekdayNumber,
+    weekRange,
+  } from "#lib/dates.ts";
   import { drag } from "#lib/drag.svelte.ts";
 
-  let upcoming = $state<Upcoming | null>(null);
+  // The calendar: one week as seven day columns, or one month as a grid of
+  // whole weeks. Rust decides what is on each day and in what order; this
+  // lays the days out, moves between weeks and months, and opens the dialogs.
+  const views: { value: CalendarView; label: string }[] = [
+    { value: "week", label: "Week" },
+    { value: "month", label: "Month" },
+  ];
+
+  let weekStart = $derived(weekdayNumber(app.settings.weekStart));
+  let month = $derived(shown.date.slice(0, 7));
+  let range = $derived(
+    shown.view === "week" ? weekRange(shown.date, weekStart) : monthGrid(month, weekStart),
+  );
+  let title = $derived(
+    shown.view === "week" ? periodTitle(range.from, range.to) : monthTitle(month),
+  );
+
+  let days = $state<CalendarDays | null>(null);
+  /** Today as the backend sees it; this computer's date until the first answer. */
+  let today = $derived(days?.today ?? localToday());
   /** The day a dragged task is currently over. */
   let dropDay = $state<string | null>(null);
+  let picking = $state(false);
 
   $effect(() => {
     void app.revision;
-    call(commands.upcoming())
-      .then((loaded) => (upcoming = loaded))
+    call(commands.calendar(range.from, range.to))
+      .then((loaded) => (days = loaded))
       .catch((error) => app.fail(error));
   });
+
+  /** Moves one week or one month back or forward. */
+  function step(by: -1 | 1) {
+    shown.date =
+      shown.view === "week" ? addDays(shown.date, 7 * by) : `${shiftMonth(month, by)}-01`;
+  }
+
+  /** Shows the week or month that contains the picked day. */
+  function goTo(day: { toString(): string } | undefined) {
+    if (day) shown.date = day.toString();
+    picking = false;
+  }
 
   function dragOver(event: DragEvent, date: string) {
     if (drag.taskId === null) return;
@@ -26,10 +80,10 @@
   }
 
   function dragLeave(event: DragEvent, date: string) {
-    const section = event.currentTarget as HTMLElement;
+    const day = event.currentTarget as HTMLElement;
     const into = event.relatedTarget as Node | null;
-    // Moving between a section's own children also fires "leave".
-    if (dropDay === date && !(into && section.contains(into))) dropDay = null;
+    // Moving between a day's own children also fires "leave".
+    if (dropDay === date && !(into && day.contains(into))) dropDay = null;
   }
 
   function drop(event: DragEvent, date: string) {
@@ -42,81 +96,181 @@
 </script>
 
 <svelte:head>
-  <title>Upcoming · Daybook</title>
+  <title>{title} · Daybook</title>
 </svelte:head>
 
-<div class="page">
+<div class="page max-w-none!">
   <div class="page-header">
-    <h1>Upcoming</h1>
-    <!-- A new task or event starts on today unless changed in its dialog. -->
-    <AddMenu date={upcoming?.today ?? null} />
+    <h1>{title}</h1>
+    <AddMenu date={today} />
+    <span class="flex-1"></span>
+
+    <Segments
+      class="w-36"
+      value={shown.view}
+      options={views}
+      label="Calendar view"
+      onchange={(view) => (shown.view = view)}
+    />
+
+    <Popover.Root bind:open={picking}>
+      <Popover.Trigger>
+        {#snippet child({ props })}
+          <Button
+            {...props}
+            variant="outline"
+            size="icon-sm"
+            aria-label="Go to date"
+            title="Go to date"
+          >
+            <CalendarDaysIcon />
+          </Button>
+        {/snippet}
+      </Popover.Trigger>
+      <Popover.Content class="w-auto p-0" align="end">
+        <Calendar
+          type="single"
+          value={parseDate(shown.date)}
+          onValueChange={goTo}
+          preventDeselect
+          weekStartsOn={weekStart}
+          locale={navigator.language}
+        />
+      </Popover.Content>
+    </Popover.Root>
+
+    <span class="flex items-center gap-1">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={shown.view === "week" ? "Previous week" : "Previous month"}
+        title={shown.view === "week" ? "Previous week" : "Previous month"}
+        onclick={() => step(-1)}
+      >
+        <ChevronLeftIcon />
+      </Button>
+      <Button variant="outline" size="sm" onclick={() => (shown.date = today)}>Today</Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={shown.view === "week" ? "Next week" : "Next month"}
+        title={shown.view === "week" ? "Next week" : "Next month"}
+        onclick={() => step(1)}
+      >
+        <ChevronRightIcon />
+      </Button>
+    </span>
   </div>
 
-  {#if upcoming}
-    {@const today = upcoming.today}
-
-    {#if upcoming.overdue.length > 0}
-      <section aria-labelledby="overdue-title">
-        <h2 class="section-title overdue" id="overdue-title"><strong>Overdue</strong></h2>
-        <ul>
-          {#each upcoming.overdue as task (task.id)}
-            <TaskRow {task} {today} showScope showDate />
-          {/each}
-        </ul>
-      </section>
-    {/if}
-
-    {#each upcoming.days as day (day.date)}
-      <section
-        class="day"
-        class:drop-target={dropDay === day.date}
-        aria-label={dayName(day.date, today)}
-        ondragover={(event) => dragOver(event, day.date)}
-        ondragleave={(event) => dragLeave(event, day.date)}
-        ondrop={(event) => drop(event, day.date)}
-      >
-        <h2 class="section-title">
-          <strong>{dayName(day.date, today)}</strong>
-          · {shortDate(day.date, today)}
-        </h2>
-        {#if day.entries.length > 0}
-          <ul>
+  {#if days && shown.view === "week"}
+    <!-- Seven columns on a wide window; one day under another on a narrow one. -->
+    <div
+      class="bg-card grid grid-cols-1 overflow-hidden rounded-lg border md:min-h-[calc(100dvh-9rem)] md:grid-cols-7"
+    >
+      {#each days.days as day (day.date)}
+        <section
+          class={[
+            "flex min-w-0 flex-col border-b last:border-b-0 md:border-r md:border-b-0 md:last:border-r-0",
+            dropDay === day.date && "bg-muted ring-ring ring-2 ring-inset",
+          ]}
+          aria-label={longDate(day.date)}
+          ondragover={(event) => dragOver(event, day.date)}
+          ondragleave={(event) => dragLeave(event, day.date)}
+          ondrop={(event) => drop(event, day.date)}
+        >
+          <h2 class="bg-muted/50 flex items-center gap-1.5 border-b py-1 pr-1 pl-2">
+            <span class="text-muted-foreground text-xs font-medium">{weekdayName(day.date)}</span>
+            <span
+              class={[
+                "grid h-6 min-w-6 place-items-center rounded-full px-1 text-sm tabular-nums",
+                day.date === today && "bg-primary text-primary-foreground font-semibold",
+              ]}
+            >
+              {dayOfMonth(day.date)}
+            </span>
+            <span class="flex-1"></span>
+            <AddMenu
+              date={day.date}
+              size="icon-xs"
+              label={`Add task or event on ${longDate(day.date)}`}
+            />
+          </h2>
+          <ul class="flex min-h-12 flex-1 flex-col gap-1 p-1">
             {#each day.entries as entry (entry.kind === "task" ? entry.task.id : entry.event.id)}
-              {#if entry.kind === "task"}
-                <TaskRow task={entry.task} {today} showScope />
+              {#if entry.kind === "event"}
+                <CalendarEvent {entry} variant="card" />
               {:else}
-                <EventRow {entry} />
+                <CalendarTask task={entry.task} variant="card" />
               {/if}
             {/each}
           </ul>
-        {:else if day.date === today}
-          <p class="empty">Nothing on today.</p>
-        {/if}
-      </section>
-    {/each}
+        </section>
+      {/each}
+    </div>
+  {:else if days}
+    <!-- As tall as the window allows, like the week: the weeks share the height. -->
+    <div class="bg-card flex min-h-[calc(100dvh-9rem)] flex-col overflow-hidden rounded-lg border">
+      <div
+        class="bg-muted/50 text-muted-foreground grid grid-cols-7 border-b text-xs font-medium"
+        aria-hidden="true"
+      >
+        {#each weekdayNames(weekStart) as name (name)}
+          <span class="px-2 py-1">{name}</span>
+        {/each}
+      </div>
 
-    <p class="hint tip">Drag a task onto another day to reschedule it.</p>
+      <!-- The grid's own lines: no right edge on the last column, no bottom
+           edge on the last row. -->
+      <div
+        class="grid flex-1 auto-rows-[minmax(4.5rem,1fr)] grid-cols-7 md:auto-rows-[minmax(6.5rem,1fr)]"
+      >
+        {#each days.days as day (day.date)}
+          {@const outside = day.date.slice(0, 7) !== month}
+          <section
+            class={[
+              "group/day flex min-w-0 flex-col border-r border-b nth-[7n]:border-r-0 nth-last-[-n+7]:border-b-0",
+              outside && "bg-muted/40",
+              dropDay === day.date && "bg-muted ring-ring ring-2 ring-inset",
+            ]}
+            aria-label={longDate(day.date)}
+            ondragover={(event) => dragOver(event, day.date)}
+            ondragleave={(event) => dragLeave(event, day.date)}
+            ondrop={(event) => drop(event, day.date)}
+          >
+            <h2 class="flex items-center justify-between pt-1 pr-0.5 pl-1">
+              <span
+                class={[
+                  "grid h-6 min-w-6 place-items-center rounded-full px-1 text-xs tabular-nums",
+                  day.date === today
+                    ? "bg-primary text-primary-foreground font-semibold"
+                    : "text-muted-foreground",
+                  outside && "opacity-60",
+                ]}
+              >
+                {dayOfMonth(day.date)}
+              </span>
+              <!-- Out of the way until the day is pointed at or reached by keyboard. -->
+              <AddMenu
+                date={day.date}
+                size="icon-xs"
+                class="opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
+                label={`Add task or event on ${longDate(day.date)}`}
+              />
+            </h2>
+            <ul class="flex flex-1 flex-col gap-0.5 p-1">
+              {#each day.entries as entry (entry.kind === "task" ? entry.task.id : entry.event.id)}
+                {#if entry.kind === "event"}
+                  <CalendarEvent {entry} variant="chip" faded={outside} />
+                {:else}
+                  <CalendarTask task={entry.task} variant="chip" faded={outside} />
+                {/if}
+              {/each}
+            </ul>
+          </section>
+        {/each}
+      </div>
+    </div>
   {/if}
+
+  <p class="hint">Drag a task onto another day to reschedule it.</p>
 </div>
-
-<style>
-  .day {
-    padding-bottom: 0.25rem;
-    border-radius: var(--radius);
-    outline: 2px solid transparent;
-    outline-offset: 2px;
-  }
-
-  .day.drop-target {
-    outline-color: var(--accent);
-    background: var(--accent-soft);
-  }
-
-  .overdue strong {
-    color: var(--danger);
-  }
-
-  .tip {
-    padding: 0 0.5rem;
-  }
-</style>

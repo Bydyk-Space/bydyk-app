@@ -5,9 +5,10 @@
 //! time. Like a task's due date it is stored the way it was entered and
 //! converted to the user's zone when read. Events do not repeat.
 //!
-//! An event can be marked as a conference; only then does its status
-//! (attending, proposal submitted, speaking, rejected) mean anything. The
-//! status is set by hand and nothing else reads it.
+//! An event has a type: meeting, appointment, conference or other. Only for
+//! a conference does the conference status (attending, proposal submitted,
+//! speaking, rejected) mean anything. The status is set by hand and nothing
+//! else reads it.
 
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
@@ -28,7 +29,7 @@ const MAX_NOTES_CHARS: usize = 100_000;
 
 const COLUMNS: &str = "e.id, e.scope_id, e.title, e.notes, e.location,
      coalesce(e.start_date, ''), coalesce(e.end_date, ''), e.start_time, e.end_time, e.zone,
-     e.conference, e.conference_status,
+     e.event_type, e.conference_status,
      (SELECT count(*) FROM tasks t WHERE t.event_id = e.id AND t.deleted_at IS NULL)";
 
 /// When an event happens, as entered.
@@ -62,6 +63,41 @@ pub struct LocalWhen {
     pub start_time: Option<String>,
     /// `HH:MM`, 24-hour.
     pub end_time: Option<String>,
+}
+
+/// What sort of event it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum EventType {
+    /// Anything that is none of the others.
+    #[default]
+    Other,
+    Meeting,
+    Appointment,
+    /// The only type with a [`ConferenceStatus`].
+    Conference,
+}
+
+impl EventType {
+    fn as_str(self) -> &'static str {
+        match self {
+            EventType::Other => "other",
+            EventType::Meeting => "meeting",
+            EventType::Appointment => "appointment",
+            EventType::Conference => "conference",
+        }
+    }
+
+    /// Anything unrecognised (a value from a newer version) reads as the default.
+    fn parse(text: &str) -> Self {
+        match text {
+            "meeting" => EventType::Meeting,
+            "appointment" => EventType::Appointment,
+            "conference" => EventType::Conference,
+            _ => EventType::Other,
+        }
+    }
 }
 
 /// How the user stands with a conference. Changed only by the user.
@@ -115,7 +151,7 @@ pub struct Event {
     pub when: When,
     /// When it happens in the user's current time zone.
     pub local: LocalWhen,
-    pub conference: bool,
+    pub event_type: EventType,
     /// Only meaningful for a conference.
     pub conference_status: ConferenceStatus,
     /// Tasks linked to the event, open or completed. They are deleted with it.
@@ -136,7 +172,7 @@ pub struct NewEvent {
     pub location: Option<String>,
     /// Plain text.
     pub notes: Option<String>,
-    pub conference: bool,
+    pub event_type: EventType,
 }
 
 /// Everything the event editor can change. The whole form is sent; only the
@@ -150,7 +186,7 @@ pub struct EventEdit {
     pub location: String,
     pub scope_id: String,
     pub when: When,
-    pub conference: bool,
+    pub event_type: EventType,
     pub conference_status: ConferenceStatus,
 }
 
@@ -229,7 +265,7 @@ struct Stored {
     notes: String,
     location: String,
     when: When,
-    conference: bool,
+    event_type: EventType,
     conference_status: ConferenceStatus,
     task_count: u32,
 }
@@ -329,7 +365,7 @@ fn see(stored: Stored, now: &Now) -> Result<Seen> {
                 end_time: span.end_time.map(dates::format_time),
             },
             when: stored.when,
-            conference: stored.conference,
+            event_type: stored.event_type,
             conference_status: stored.conference_status,
             task_count: stored.task_count,
             past,
@@ -350,6 +386,7 @@ fn load(conn: &Connection, id: &str) -> Result<Stored> {
 }
 
 fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
+    let event_type: String = row.get(10)?;
     let conference_status: String = row.get(11)?;
     let task_count: i64 = row.get(12)?;
     Ok(Stored {
@@ -365,7 +402,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
             end_time: row.get(8)?,
             zone: row.get(9)?,
         },
-        conference: row.get(10)?,
+        event_type: EventType::parse(&event_type),
         conference_status: ConferenceStatus::parse(&conference_status),
         task_count: u32::try_from(task_count).unwrap_or(u32::MAX),
     })
@@ -422,8 +459,8 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Resu
     if !notes.is_empty() {
         fields.push(("notes", json!(notes)));
     }
-    if new.conference {
-        fields.push(("conference", json!(true)));
+    if new.event_type != EventType::default() {
+        fields.push(("event_type", json!(new.event_type.as_str())));
     }
     writer.set(TABLE, &id, &fields)?;
     Ok(id)
@@ -461,8 +498,8 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &EventEdit) -> Res
                 .map(|(after, _)| after),
         );
     }
-    if edit.conference != current.conference {
-        fields.push(("conference", json!(edit.conference)));
+    if edit.event_type != current.event_type {
+        fields.push(("event_type", json!(edit.event_type.as_str())));
     }
     if edit.conference_status != current.conference_status {
         fields.push(("conference_status", json!(edit.conference_status.as_str())));
@@ -477,7 +514,7 @@ pub(crate) fn set_conference_status(
     status: ConferenceStatus,
 ) -> Result<()> {
     let current = load(writer.tx(), id)?;
-    if !current.conference {
+    if current.event_type != EventType::Conference {
         return Err(Error::Invalid("only a conference has a status".into()));
     }
     if current.conference_status == status {
@@ -699,7 +736,7 @@ mod tests {
             location: current.location.clone(),
             scope_id: current.scope_id.clone(),
             when: current.when.clone(),
-            conference: current.conference,
+            event_type: current.event_type,
             conference_status: current.conference_status,
         };
         db.write(|w| update(w, &id, &unchanged));

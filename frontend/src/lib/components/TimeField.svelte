@@ -1,6 +1,9 @@
 <script lang="ts">
-  // A time of day, picked as an hour and a minute. Two plain lists work the
-  // same in every webview, which the built-in time input does not. "--" for
+  import XIcon from "@lucide/svelte/icons/x";
+  import * as NativeSelect from "./ui/native-select/index.ts";
+  import { Button } from "./ui/button/index.ts";
+
+  // A time of day, picked as an hour and a minute from two lists. "--" for
   // the hour means no time; with `required` that choice is not offered.
   let {
     value = $bindable(""),
@@ -27,54 +30,43 @@
   }
 </script>
 
-<span class="set" role="group" aria-label={label}>
-  <select aria-label="Hour" value={hour} onchange={(event) => setHour(event.currentTarget.value)}>
+<span class="flex items-center gap-1 tabular-nums" role="group" aria-label={label}>
+  <NativeSelect.Root
+    aria-label="Hour"
+    value={hour}
+    onchange={(event) => setHour(event.currentTarget.value)}
+  >
     {#if !required || value === ""}
-      <option value={NONE}>--</option>
+      <NativeSelect.Option value={NONE}>--</NativeSelect.Option>
     {/if}
     {#each hours as option (option)}
-      <option value={option}>{option}</option>
+      <NativeSelect.Option value={option}>{option}</NativeSelect.Option>
     {/each}
-  </select>
+  </NativeSelect.Root>
   <span aria-hidden="true">:</span>
-  <select
+  <NativeSelect.Root
     aria-label="Minute"
     value={minute}
     disabled={value === ""}
     onchange={(event) => (value = `${hour}:${event.currentTarget.value}`)}
   >
     {#if value === ""}
-      <option value={NONE}>--</option>
+      <NativeSelect.Option value={NONE}>--</NativeSelect.Option>
     {/if}
     {#each minutes as option (option)}
-      <option value={option}>{option}</option>
+      <NativeSelect.Option value={option}>{option}</NativeSelect.Option>
     {/each}
-  </select>
+  </NativeSelect.Root>
   {#if value !== "" && !required}
-    <button class="button plain" type="button" onclick={() => (value = "")}>Clear</button>
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      class="text-muted-foreground"
+      aria-label={`Clear ${label.toLowerCase()}`}
+      title="Clear"
+      onclick={() => (value = "")}
+    >
+      <XIcon />
+    </Button>
   {/if}
 </span>
-
-<style>
-  .set {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-  }
-
-  .button {
-    margin-left: 0.125rem;
-  }
-
-  select {
-    padding: 0.4375rem 0.5rem;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    font-variant-numeric: tabular-nums;
-  }
-
-  select:disabled {
-    opacity: 0.5;
-  }
-</style>

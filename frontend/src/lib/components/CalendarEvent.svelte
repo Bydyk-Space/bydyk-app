@@ -1,0 +1,100 @@
+<script lang="ts">
+  import { app } from "#lib/app.svelte.ts";
+  import {
+    conferenceStatusLabel,
+    entryTime,
+    eventSummary,
+    eventTypeLabel,
+    type EventEntry,
+  } from "#lib/events.ts";
+
+  // An event on one of its days in the calendar. As a card (week view) it
+  // shows its times, place and type; as a chip (month view) it is one short
+  // line. An event that runs on into the next day, or came from the previous
+  // one, reaches the edge of its day on that side so the days read as one bar.
+  let {
+    entry,
+    variant,
+    faded = false,
+  }: {
+    entry: EventEntry;
+    variant: "card" | "chip";
+    /** Drawn lighter: a day outside the month on screen. */
+    faded?: boolean;
+  } = $props();
+
+  let event = $derived(entry.event);
+  let conference = $derived(event.eventType === "conference");
+  let continues = $derived(entry.day < entry.days);
+  let continued = $derived(entry.day > 1);
+
+  // What a card says above the title: its times on this day, or which day of
+  // a longer event this is.
+  let when = $derived.by(() => {
+    const parts = [];
+    if (entry.days > 1) parts.push(`Day ${entry.day} of ${entry.days}`);
+    const time = entryTime(entry);
+    if (time) parts.push(time);
+    return parts.length > 0 ? parts.join(" · ") : "All day";
+  });
+
+  // What a card says under the title: the place, then the type or a
+  // conference's status.
+  let detail = $derived.by(() => {
+    const parts = [];
+    if (event.location) parts.push(event.location);
+    if (conference) parts.push(conferenceStatusLabel(event.conferenceStatus));
+    else if (event.eventType !== "other") parts.push(eventTypeLabel(event.eventType));
+    return parts.join(" · ");
+  });
+
+  let colours = $derived(
+    conference ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground",
+  );
+</script>
+
+<li class="contents">
+  {#if variant === "card"}
+    <!-- Days sit side by side only on wider windows; stacked, each card is whole. -->
+    <button
+      class={[
+        "block cursor-pointer rounded-md px-2 py-1 text-left",
+        colours,
+        continues && "md:-mr-1 md:rounded-r-none",
+        continued && "md:-ml-1 md:rounded-l-none",
+        (event.past || faded) && "opacity-60",
+      ]}
+      type="button"
+      title={eventSummary(event)}
+      onclick={() => (app.eventEditor = { mode: "edit", event })}
+    >
+      <span class="block truncate text-xs tabular-nums opacity-75">{when}</span>
+      <span class="block leading-5 font-medium wrap-anywhere">
+        <span class="sr-only">Event:</span>
+        {event.title}
+      </span>
+      {#if detail}
+        <span class="block truncate text-xs opacity-75">{detail}</span>
+      {/if}
+    </button>
+  {:else}
+    <button
+      class={[
+        "flex cursor-pointer items-baseline gap-1 overflow-hidden rounded px-1.5 py-px text-left text-xs leading-5 font-medium",
+        colours,
+        continues && "-mr-1 rounded-r-none",
+        continued && "-ml-1 rounded-l-none",
+        (event.past || faded) && "opacity-60",
+      ]}
+      type="button"
+      title={eventSummary(event)}
+      onclick={() => (app.eventEditor = { mode: "edit", event })}
+    >
+      {#if entry.starts}
+        <span class="hidden font-normal tabular-nums md:inline">{entry.starts}</span>
+      {/if}
+      <span class="sr-only">Event:</span>
+      <span class="truncate">{event.title}</span>
+    </button>
+  {/if}
+</li>

@@ -8,14 +8,16 @@
     <title>Daybook</title>
     <script>
       // Apply the remembered theme before first paint. The setting itself
-      // lives in the encrypted database; this is only a hint to avoid a flash.
+      // lives in the encrypted database; this only avoids a flash of the
+      // wrong theme while the app loads.
       try {
-        const theme = localStorage.getItem("daybook.theme");
-        if (theme === "light" || theme === "dark") {
-          document.documentElement.dataset.theme = theme;
+        const mode = localStorage.getItem("mode-watcher-mode");
+        const systemDark = matchMedia("(prefers-color-scheme: dark)").matches;
+        if (mode === "dark" || (mode !== "light" && systemDark)) {
+          document.documentElement.classList.add("dark");
         }
       } catch {
-        // No storage: fall back to the system theme.
+        // No storage: the app sets the theme once it has loaded.
       }
     </script>
     %sveltekit.head%

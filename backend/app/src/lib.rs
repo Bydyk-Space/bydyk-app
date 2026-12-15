@@ -40,7 +40,6 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::delete_scope,
             commands::restore_scope,
             commands::set_scope_visible,
-            commands::upcoming,
             commands::calendar,
             commands::scope_tasks,
             commands::create_task,

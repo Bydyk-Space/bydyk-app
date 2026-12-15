@@ -2,6 +2,9 @@
 /frontend/build
 /frontend/.svelte-kit
 /frontend/src/lib/bindings.ts
+# shadcn-svelte components and config, kept as its CLI writes them
+/frontend/src/lib/components/ui
+/frontend/components.json
 /target
 /backend/app/gen
 pnpm-lock.yaml

@@ -17,7 +17,9 @@ backend/
     src/         vault.rs is the entry point; changes.rs is the only write path for synced data
   app/           The Tauri shell: window, OS keychain, commands. Builds the `daybook` executable.
 frontend/        Svelte user interface. Renders and collects input only.
-  src/lib/bindings.ts   Generated from the Rust commands. Do not edit.
+  src/lib/bindings.ts     Generated from the Rust commands. Do not edit.
+  src/lib/components/     Daybook's own screens and controls
+  src/lib/components/ui/  shadcn-svelte components, written by its CLI (see below)
 docs/            Requirements and roadmap
 ```
 
@@ -52,6 +54,19 @@ pnpm dev
 | `pnpm format`   | Format everything (Prettier and rustfmt)                    |
 | `pnpm bindings` | Regenerate `frontend/src/lib/bindings.ts` from the commands |
 | `pnpm build`    | Build installers                                            |
+
+### UI components
+
+The interface is built from [shadcn-svelte](https://www.shadcn-svelte.com) components (Bits UI and
+Tailwind CSS). They are source files in `frontend/src/lib/components/ui`, not a package, and are
+left as the CLI writes them: ESLint and Prettier skip that folder. To add one:
+
+```sh
+cd frontend
+pnpm dlx shadcn-svelte@latest add tooltip
+```
+
+Theme colours are CSS variables in `frontend/src/app.css`.
 
 ### Checks before commit and push
 

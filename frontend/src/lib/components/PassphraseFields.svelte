@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Input } from "./ui/input/index.ts";
+
   // Two inputs for choosing a passphrase. `value` is the passphrase once both
   // inputs agree and it is long enough, otherwise null.
   let { value = $bindable(null), label }: { value: string | null; label: string } = $props();
@@ -21,12 +23,12 @@
 </script>
 
 <label class="field">
-  <span>{label}</span>
-  <input type="password" autocomplete="new-password" bind:value={first} />
+  <span class="field-label">{label}</span>
+  <Input type="password" autocomplete="new-password" bind:value={first} />
 </label>
 <label class="field">
-  <span>Repeat it</span>
-  <input type="password" autocomplete="new-password" bind:value={second} />
+  <span class="field-label">Repeat it</span>
+  <Input type="password" autocomplete="new-password" bind:value={second} />
 </label>
 <p class="hint" aria-live="polite">
   {problem ?? "You'll type this each time Daybook starts."}

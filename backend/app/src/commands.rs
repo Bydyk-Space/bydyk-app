@@ -9,7 +9,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use engine::agenda::{Calendar, Upcoming};
+use engine::agenda::Calendar;
 use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
 use engine::scopes::{Removed, Scope};
 use engine::settings::{Settings, Theme, WeekStart};
@@ -190,7 +190,7 @@ pub(crate) fn restore_scope(state: State<'_, AppState>, id: String) -> CommandRe
     Ok(state.vault().restore_scope(&id)?)
 }
 
-/// Switches a scope on or off in the upcoming list and the calendar.
+/// Switches a scope on or off in the calendar.
 #[tauri::command(async)]
 pub(crate) fn set_scope_visible(
     state: State<'_, AppState>,
@@ -202,13 +202,8 @@ pub(crate) fn set_scope_visible(
 
 // ------------------------------------------------------------------ agenda
 
-/// Overdue tasks, then today and the next seven days with their tasks and events.
-#[tauri::command(async)]
-pub(crate) fn upcoming(state: State<'_, AppState>) -> CommandResult<Upcoming> {
-    Ok(state.vault().upcoming()?)
-}
-
-/// The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and events.
+/// The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and
+/// events. A week or a month of the calendar.
 #[tauri::command(async)]
 pub(crate) fn calendar(
     state: State<'_, AppState>,

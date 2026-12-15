@@ -47,11 +47,12 @@ export const commands = {
 	deleteScope: (id: string, options?: InvokeOptions) => typedError<Removed, CommandError>(__TAURI_INVOKE("delete_scope", { id }, options)),
 	/** Brings back a deleted scope and the tasks and events deleted with it. */
 	restoreScope: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_scope", { id }, options)),
-	/** Switches a scope on or off in the upcoming list and the calendar. */
+	/** Switches a scope on or off in the calendar. */
 	setScopeVisible: (id: string, visible: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_scope_visible", { id, visible }, options)),
-	/** Overdue tasks, then today and the next seven days with their tasks and events. */
-	upcoming: (options?: InvokeOptions) => typedError<Upcoming, CommandError>(__TAURI_INVOKE("upcoming", undefined, options)),
-	/** The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and events. */
+	/**
+	 * The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and
+	 * events. A week or a month of the calendar.
+	 */
 	calendar: (from: string, to: string, options?: InvokeOptions) => typedError<Calendar, CommandError>(__TAURI_INVOKE("calendar", { from, to }, options)),
 	/** The tasks of one scope in manual order, open ones first. */
 	scopeTasks: (scopeId: string, includeCompleted: boolean, options?: InvokeOptions) => typedError<Task[], CommandError>(__TAURI_INVOKE("scope_tasks", { scopeId, includeCompleted }, options)),
@@ -213,7 +214,7 @@ export type Event = {
 	when: When,
 	/**  When it happens in the user's current time zone. */
 	local: LocalWhen,
-	conference: boolean,
+	eventType: EventType,
 	/**  Only meaningful for a conference. */
 	conferenceStatus: ConferenceStatus,
 	/**  Tasks linked to the event, open or completed. They are deleted with it. */
@@ -232,9 +233,16 @@ export type EventEdit = {
 	location: string,
 	scopeId: string,
 	when: When,
-	conference: boolean,
+	eventType: EventType,
 	conferenceStatus: ConferenceStatus,
 };
+
+/**  What sort of event it is. */
+export type EventType = 
+/**  Anything that is none of the others. */
+"other" | "meeting" | "appointment" | 
+/**  The only type with a [`ConferenceStatus`]. */
+"conference";
 
 /**  A due date converted to the user's current time zone. */
 export type LocalDue = {
@@ -265,7 +273,7 @@ export type NewEvent = {
 	location?: string | null,
 	/**  Plain text. */
 	notes?: string | null,
-	conference: boolean,
+	eventType: EventType,
 };
 
 /**  What is needed to add a task. */
@@ -274,7 +282,7 @@ export type NewTask = {
 	/**  Defaults to the Inbox. */
 	scopeId?: string | null,
 	due?: Due | null,
-	/**  `YYYY-MM-DD`. The task stays out of the upcoming list before this day. */
+	/**  `YYYY-MM-DD`. The task stays out of the calendar before this day. */
 	startDate?: string | null,
 	/**  Plain text. */
 	notes?: string | null,
@@ -293,7 +301,7 @@ export type Scope = {
 	name: string,
 	/**  The built-in scope that receives tasks created without one. It cannot be deleted. */
 	isInbox: boolean,
-	/**  Whether the scope is switched on in the upcoming list. */
+	/**  Whether the scope is switched on in the calendar. */
 	visible: boolean,
 	/**  Tasks in the scope that are neither completed nor deleted. */
 	openTasks: number,
@@ -332,7 +340,7 @@ export type Task = {
 	due?: Due | null,
 	/**  The due date in the user's current time zone. */
 	localDue?: LocalDue | null,
-	/**  `YYYY-MM-DD`. The task stays out of the upcoming list before this day. */
+	/**  `YYYY-MM-DD`. The task stays out of the calendar before this day. */
 	startDate?: string | null,
 	completed: boolean,
 	/**  Open and past its due date or time. */
@@ -402,16 +410,6 @@ export type TrashedTask = {
 
 /**  What the user has to provide to unlock. */
 export type Unlock = "passphrase" | "recoveryCode";
-
-/**  The rolling list: what is overdue, then today and the days after it. */
-export type Upcoming = {
-	/**  `YYYY-MM-DD` in the user's time zone. */
-	today: string,
-	/**  Open tasks due before today. */
-	overdue: Task[],
-	/**  Today first. Days with nothing on them are included, empty. */
-	days: Day[],
-};
 
 /**  The day the calendar's weeks begin on. */
 export type WeekStart = "monday" | "sunday" | "saturday";

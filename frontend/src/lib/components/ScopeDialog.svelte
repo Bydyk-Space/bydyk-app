@@ -1,8 +1,13 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createScope, renameScope } from "#lib/actions.ts";
+  import { keepOpenForToast } from "#lib/app.svelte.ts";
   import type { Scope } from "#lib/bindings.ts";
+  import { Button } from "./ui/button/index.ts";
+  import * as Dialog from "./ui/dialog/index.ts";
+  import { Input } from "./ui/input/index.ts";
 
   // Asks for a scope's name. With `scope` it renames that scope; without, it
   // creates a new one and goes to it. Open it by setting `open`.
@@ -12,16 +17,12 @@
     oncreated,
   }: { open: boolean; scope?: Scope; oncreated?: () => void } = $props();
 
-  let dialog = $state<HTMLDialogElement>();
   let name = $state("");
   let busy = $state(false);
 
+  // Start from the current name each time the dialog opens.
   $effect(() => {
-    if (open && dialog && !dialog.open) {
-      name = scope?.name ?? "";
-      dialog.showModal();
-    }
-    if (!open && dialog?.open) dialog.close();
+    if (open) name = untrack(() => scope?.name ?? "");
   });
 
   async function submit(event: SubmitEvent) {
@@ -43,35 +44,27 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => (open = false)} aria-labelledby="scope-dialog-title">
-  <form onsubmit={submit}>
-    <h2 id="scope-dialog-title">{scope ? "Rename scope" : "New scope"}</h2>
-    <label class="field">
-      <span>Name</span>
-      <input type="text" maxlength="80" placeholder="Work, Personal, Speaking…" bind:value={name} />
-    </label>
-    <div class="actions">
-      <button class="button" type="button" onclick={() => (open = false)}>Cancel</button>
-      <button class="button primary" type="submit" disabled={!name.trim() || busy}>
-        {scope ? "Save" : "Add scope"}
-      </button>
-    </div>
-  </form>
-</dialog>
-
-<style>
-  form {
-    display: grid;
-    gap: 1rem;
-  }
-
-  h2 {
-    font-size: 1.0625rem;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-</style>
+<Dialog.Root bind:open>
+  <Dialog.Content onInteractOutside={keepOpenForToast}>
+    <form class="grid gap-4" onsubmit={submit}>
+      <Dialog.Header>
+        <Dialog.Title>{scope ? "Rename scope" : "New scope"}</Dialog.Title>
+      </Dialog.Header>
+      <label class="field">
+        <span class="field-label">Name</span>
+        <Input
+          type="text"
+          maxlength={80}
+          placeholder="Work, Personal, Speaking…"
+          bind:value={name}
+        />
+      </label>
+      <Dialog.Footer>
+        <Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
+        <Button type="submit" disabled={!name.trim() || busy}>
+          {scope ? "Save" : "Add scope"}
+        </Button>
+      </Dialog.Footer>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>

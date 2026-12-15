@@ -6,9 +6,16 @@
   import { app, call } from "#lib/app.svelte.ts";
   import { commands, type Task } from "#lib/bindings.ts";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
-  import IconButton from "#lib/components/IconButton.svelte";
   import ScopeDialog from "#lib/components/ScopeDialog.svelte";
   import TaskRow from "#lib/components/TaskRow.svelte";
+  import { localToday } from "#lib/dates.ts";
+  import { Button } from "#lib/components/ui/button/index.ts";
+  import { Checkbox } from "#lib/components/ui/checkbox/index.ts";
+  import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
+  import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import PencilIcon from "@lucide/svelte/icons/pencil";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
 
   let id = $derived(page.params.id ?? "");
   let scope = $derived(app.scopes.find((candidate) => candidate.id === id));
@@ -17,7 +24,8 @@
   let place = $derived(movable.findIndex((candidate) => candidate.id === id));
 
   let tasks = $state<Task[]>([]);
-  let today = $state("");
+  // Only for wording dates ("Mon 14 Dec" or with the year).
+  const today = localToday();
   let showCompleted = $state(false);
   let renaming = $state(false);
   let confirmingDelete = $state(false);
@@ -28,11 +36,8 @@
   $effect(() => {
     void app.revision;
     if (!scope) return;
-    Promise.all([call(commands.scopeTasks(scope.id, showCompleted)), call(commands.upcoming())])
-      .then(([loaded, upcoming]) => {
-        tasks = loaded;
-        today = upcoming.today;
-      })
+    call(commands.scopeTasks(scope.id, showCompleted))
+      .then((loaded) => (tasks = loaded))
       .catch((error) => app.fail(error));
   });
 
@@ -65,35 +70,56 @@
   <div class="page">
     <div class="page-header">
       <h1>{scope.name}</h1>
-      <IconButton
-        icon="plus"
-        label={`Add task to ${scope.name}`}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`Add task to ${scope.name}`}
+        title="Add task"
         onclick={() => (app.taskEditor = { mode: "new", scopeId: scope.id, date: null })}
-      />
-      <IconButton icon="pencil" label={`Rename ${scope.name}`} onclick={() => (renaming = true)} />
-      <span class="spacer"></span>
+      >
+        <PlusIcon />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`Rename ${scope.name}`}
+        title="Rename scope"
+        onclick={() => (renaming = true)}
+      >
+        <PencilIcon />
+      </Button>
+      <span class="flex-1"></span>
       {#if !scope.isInbox}
-        <button
-          class="button"
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon-sm"
           aria-label="Move scope up"
+          title="Move scope up"
           disabled={place <= 0}
           onclick={() => shift(-1)}
         >
-          ↑
-        </button>
-        <button
-          class="button"
-          type="button"
+          <ArrowUpIcon />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
           aria-label="Move scope down"
+          title="Move scope down"
           disabled={place >= movable.length - 1}
           onclick={() => shift(1)}
         >
-          ↓
-        </button>
-        <button class="button danger" type="button" onclick={() => (confirmingDelete = true)}>
-          Delete
-        </button>
+          <ArrowDownIcon />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class="text-destructive hover:text-destructive"
+          aria-label={`Delete ${scope.name}`}
+          title="Delete scope"
+          onclick={() => (confirmingDelete = true)}
+        >
+          <Trash2Icon />
+        </Button>
       {/if}
     </div>
 
@@ -114,8 +140,8 @@
       <p class="empty">No open tasks.</p>
     {/if}
 
-    <label class="toggle">
-      <input type="checkbox" bind:checked={showCompleted} />
+    <label class="text-muted-foreground flex cursor-pointer items-center gap-2 px-2">
+      <Checkbox bind:checked={showCompleted} />
       Show completed
     </label>
 
@@ -153,23 +179,7 @@
   </ConfirmDialog>
 {:else}
   <div class="page">
-    <h1>This scope no longer exists</h1>
-    <p><a href={resolve("/")}>Back to Upcoming</a></p>
+    <h1 class="text-xl font-semibold tracking-tight">This scope no longer exists</h1>
+    <p><a class="underline underline-offset-4" href={resolve("/")}>Back to the calendar</a></p>
   </div>
 {/if}
-
-<style>
-  .toggle {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0 0.5rem;
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  .toggle input {
-    margin: 0;
-    accent-color: var(--accent);
-  }
-</style>

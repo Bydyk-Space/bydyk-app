@@ -1,7 +1,8 @@
 <script lang="ts">
   import { app, describeError } from "#lib/app.svelte.ts";
-  import Card from "./Card.svelte";
   import PassphraseFields from "./PassphraseFields.svelte";
+  import Stage from "./Stage.svelte";
+  import { Button } from "./ui/button/index.ts";
 
   let { needsPassphrase }: { needsPassphrase: boolean } = $props();
 
@@ -26,8 +27,8 @@
   }
 </script>
 
-<Card title="Welcome to Daybook">
-  <form onsubmit={setUp}>
+<Stage title="Welcome to Daybook">
+  <form class="grid gap-4" onsubmit={setUp}>
     <p>
       Daybook keeps everything in an encrypted file on this computer. Setting up creates the
       encryption key
@@ -50,25 +51,13 @@
     {/if}
 
     {#if error}
-      <p class="error" role="alert">{error}</p>
+      <p class="error-note" role="alert">{error}</p>
     {/if}
 
-    <div class="actions">
-      <button class="button primary" type="submit" disabled={!ready || busy}>
+    <div class="flex justify-end">
+      <Button type="submit" disabled={!ready || busy}>
         {busy ? "Setting up…" : "Set up Daybook"}
-      </button>
+      </Button>
     </div>
   </form>
-</Card>
-
-<style>
-  form {
-    display: grid;
-    gap: 1rem;
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-  }
-</style>
+</Stage>

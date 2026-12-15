@@ -3,9 +3,12 @@
   import { page } from "$app/state";
   import { setScopeVisible } from "#lib/actions.ts";
   import { app } from "#lib/app.svelte.ts";
-  import IconButton from "./IconButton.svelte";
+  import PlusIcon from "@lucide/svelte/icons/plus";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
   import ScopeDialog from "./ScopeDialog.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
+  import { Button } from "./ui/button/index.ts";
+  import { Checkbox } from "./ui/checkbox/index.ts";
 
   let { onnavigate }: { onnavigate?: () => void } = $props();
 
@@ -13,48 +16,60 @@
   let showingSettings = $state(false);
 
   const current = (path: string) => (page.url.pathname === path ? "page" : undefined);
+
+  const link =
+    "hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent flex items-center gap-2 rounded-md px-2 py-1.5 aria-[current=page]:font-medium";
 </script>
 
-<nav class="sidebar" aria-label="Main">
-  <p class="brand">Daybook</p>
+<nav
+  class="bg-sidebar text-sidebar-foreground flex h-full flex-col gap-1 overflow-y-auto border-r p-3 select-none"
+  aria-label="Main"
+>
+  <!-- The calendar is home and has no menu entry of its own: the name leads back to it. -->
+  <a
+    class="hover:bg-sidebar-accent mb-2 rounded-md px-2 py-1 text-base font-semibold"
+    href={resolve("/")}
+    aria-current={current(resolve("/"))}
+    title="Calendar"
+    onclick={onnavigate}
+  >
+    Daybook
+  </a>
 
-  <ul>
-    <li>
-      <a class="link" href={resolve("/")} aria-current={current(resolve("/"))} onclick={onnavigate}>
-        Upcoming
-      </a>
-    </li>
-    <li>
-      <a
-        class="link"
-        href={resolve("/calendar")}
-        aria-current={current(resolve("/calendar"))}
-        onclick={onnavigate}
-      >
-        Calendar
-      </a>
-    </li>
-  </ul>
-
-  <div class="heading">
-    <h2>Scopes</h2>
-    <IconButton icon="plus" label="Add scope" onclick={() => (addingScope = true)} />
+  <div class="flex items-center justify-between pr-0.5 pl-2">
+    <h2 class="text-muted-foreground text-xs font-medium">Scopes</h2>
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label="Add scope"
+      title="Add scope"
+      onclick={() => (addingScope = true)}
+    >
+      <PlusIcon />
+    </Button>
   </div>
-  <ul>
+  <ul class="grid gap-px">
     {#each app.scopes as scope (scope.id)}
       {@const href = resolve("/scope/[id]", { id: scope.id })}
-      <li class="scope">
-        <input
-          type="checkbox"
+      <li class="flex items-center gap-1 pl-1.5">
+        <Checkbox
           checked={scope.visible}
-          aria-label={`Show ${scope.name} in Upcoming and Calendar`}
-          title="Show in Upcoming and Calendar"
-          onchange={(event) => setScopeVisible(scope.id, event.currentTarget.checked)}
+          onCheckedChange={(visible) => setScopeVisible(scope.id, visible)}
+          aria-label={`Show ${scope.name} in the calendar`}
+          title="Show in the calendar"
         />
-        <a class="link" {href} aria-current={current(href)} onclick={onnavigate}>
-          <span class="name">{scope.name}</span>
+        <a
+          class={[link, "min-w-0 flex-1"]}
+          {href}
+          aria-current={current(href)}
+          onclick={onnavigate}
+        >
+          <span class="min-w-0 flex-1 truncate">{scope.name}</span>
           {#if scope.openTasks > 0}
-            <span class="count" aria-label={`${scope.openTasks} open tasks`}>
+            <span
+              class="text-muted-foreground text-xs tabular-nums"
+              aria-label={`${scope.openTasks} open tasks`}
+            >
               {scope.openTasks}
             </span>
           {/if}
@@ -63,128 +78,26 @@
     {/each}
   </ul>
 
-  <div class="footer">
+  <div class="mt-auto flex items-center gap-1 pt-4">
     <a
-      class="link"
+      class={[link, "flex-1"]}
       href={resolve("/trash")}
       aria-current={current(resolve("/trash"))}
       onclick={onnavigate}
     >
       Trash
     </a>
-    <IconButton icon="gear" label="Settings" onclick={() => (showingSettings = true)} />
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label="Settings"
+      title="Settings"
+      onclick={() => (showingSettings = true)}
+    >
+      <SettingsIcon />
+    </Button>
   </div>
 </nav>
 
 <ScopeDialog bind:open={addingScope} oncreated={onnavigate} />
 <SettingsDialog bind:open={showingSettings} />
-
-<style>
-  .sidebar {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    padding: 1rem 0.75rem;
-    background: var(--sunken);
-    border-right: 1px solid var(--border);
-    overflow-y: auto;
-    user-select: none;
-  }
-
-  .brand {
-    padding: 0 0.5rem 0.75rem;
-    font-weight: 650;
-    font-size: 1.0625rem;
-  }
-
-  .heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: 1rem 0 0.25rem;
-    padding: 0 0.125rem 0 0.5rem;
-  }
-
-  h2 {
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: grid;
-    gap: 1px;
-  }
-
-  .link {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.375rem 0.5rem;
-    border-radius: var(--radius-small);
-    text-decoration: none;
-  }
-
-  .link:hover {
-    background: var(--border);
-  }
-
-  .link[aria-current="page"] {
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 600;
-  }
-
-  .scope {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding-left: 0.375rem;
-  }
-
-  .scope input {
-    flex: none;
-    width: 0.9375rem;
-    height: 0.9375rem;
-    margin: 0;
-    accent-color: var(--accent);
-  }
-
-  .scope .link {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .count {
-    flex: none;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .footer {
-    margin-top: auto;
-    padding-top: 1rem;
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-  }
-
-  .footer .link {
-    flex: 1;
-  }
-</style>

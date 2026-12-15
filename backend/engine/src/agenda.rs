@@ -1,6 +1,11 @@
 //! Days with what is on them: tasks on their due date and events on every
-//! day they cover. Both the upcoming list and the calendar are built here, so
-//! they agree on which day something belongs to and in what order it shows.
+//! day they cover. The calendar's week and month views are both a run of
+//! these days, so they agree on which day something belongs to and in what
+//! order it shows.
+//!
+//! A task shows on its due date whether it is open, completed or overdue;
+//! an overdue task stays on the day it was due. A task before its start date
+//! is left out, and so is everything from a scope that is switched off.
 //!
 //! Order within a day:
 //!
@@ -19,24 +24,9 @@ use crate::error::{Error, Result};
 use crate::events::{self, Event};
 use crate::tasks::{self, Task};
 
-/// The upcoming list covers today and this many days after it.
-const DAYS_AHEAD: i32 = 7;
-/// The most days the calendar can be asked for at once: a month grid of six
-/// weeks, with room to spare.
+/// The most days that can be asked for at once: a month grid of six weeks,
+/// with room to spare.
 const MAX_CALENDAR_DAYS: i32 = 62;
-
-/// The rolling list: what is overdue, then today and the days after it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct Upcoming {
-    /// `YYYY-MM-DD` in the user's time zone.
-    pub today: String,
-    /// Open tasks due before today.
-    pub overdue: Vec<Task>,
-    /// Today first. Days with nothing on them are included, empty.
-    pub days: Vec<Day>,
-}
 
 /// A run of days for the calendar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,13 +74,6 @@ pub enum Entry {
     },
 }
 
-/// Which tasks a view wants.
-#[derive(Debug, Clone, Copy)]
-struct Wanted {
-    completed: bool,
-    deferred: bool,
-}
-
 /// Where an entry sorts within its day. See the module documentation.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Place {
@@ -105,35 +88,9 @@ const UNTIMED_EVENTS: u8 = 0;
 const TIMED: u8 = 1;
 const UNTIMED_TASKS: u8 = 2;
 
-/// Overdue tasks, then today and the next seven days with open tasks and
-/// events from the scopes that are switched on. Tasks before their start
-/// date are left out.
-pub fn upcoming(conn: &Connection, hidden_scopes: &[String], now: &Now) -> Result<Upcoming> {
-    let today = now.today();
-    let wanted = Wanted {
-        completed: false,
-        deferred: false,
-    };
-    let tasks = visible_tasks(conn, hidden_scopes, wanted, now)?;
-
-    let mut overdue: Vec<&tasks::Seen> = tasks
-        .iter()
-        .filter(|seen| seen.local.is_some_and(|(date, _)| date < today))
-        .collect();
-    overdue.sort_by_cached_key(|seen| (seen.local.map(|(date, _)| date), task_place(seen)));
-    let overdue = overdue.into_iter().map(|seen| seen.task.clone()).collect();
-
-    let to = dates::add_days(today, DAYS_AHEAD);
-    let days = days(conn, hidden_scopes, &tasks, today, to, now)?;
-    Ok(Upcoming {
-        today: today.to_string(),
-        overdue,
-        days,
-    })
-}
-
-/// The days `from..=to` (`YYYY-MM-DD`) with every task due on them, open or
-/// completed, and every event, from the scopes that are switched on.
+/// The days `from..=to` (`YYYY-MM-DD`) with the tasks due on them, open or
+/// completed, and the events that cover them, from the scopes that are
+/// switched on. Tasks before their start date are left out.
 pub fn calendar(
     conn: &Connection,
     hidden_scopes: &[String],
@@ -153,28 +110,12 @@ pub fn calendar(
             "the calendar shows at most {MAX_CALENDAR_DAYS} days at once"
         )));
     }
-    let wanted = Wanted {
-        completed: true,
-        deferred: true,
-    };
-    let tasks = visible_tasks(conn, hidden_scopes, wanted, now)?;
+    let mut tasks = tasks::dated(conn, true, now)?;
+    tasks.retain(|seen| !hidden_scopes.contains(&seen.task.scope_id) && !seen.task.deferred);
     Ok(Calendar {
         today: now.today().to_string(),
         days: days(conn, hidden_scopes, &tasks, from, to, now)?,
     })
-}
-
-fn visible_tasks(
-    conn: &Connection,
-    hidden_scopes: &[String],
-    wanted: Wanted,
-    now: &Now,
-) -> Result<Vec<tasks::Seen>> {
-    let mut tasks = tasks::dated(conn, wanted.completed, now)?;
-    tasks.retain(|seen| {
-        !hidden_scopes.contains(&seen.task.scope_id) && (wanted.deferred || !seen.task.deferred)
-    });
-    Ok(tasks)
 }
 
 /// Builds the days `from..=to` out of `tasks` and the events that cover them.
