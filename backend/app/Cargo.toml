@@ -1,0 +1,39 @@
+[package]
+name = "app"
+description = "Daybook's Tauri shell: window, OS keychain and the command bridge around the engine."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# Mobile builds load the shell as a library; desktop builds use the binary below.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# The executable users see is called `daybook`, whatever the crate is called.
+[[bin]]
+name = "daybook"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+engine = { path = "../engine", features = ["specta"] }
+keyring = "4.2.0"
+log = "0.4.35"
+serde = { version = "1.0.230", features = ["derive"] }
+# tauri-specta is pre-release and asks for exact pins on itself and specta.
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+specta-typescript = "0.0.16"
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-log = "2"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

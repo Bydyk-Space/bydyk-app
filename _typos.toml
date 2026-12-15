@@ -1,0 +1,16 @@
+# Spell checking for code, comments and docs (https://github.com/crate-ci/typos).
+
+[files]
+extend-exclude = [
+    "frontend/src/lib/bindings.ts",
+    "pnpm-lock.yaml",
+    "Cargo.lock",
+    "backend/app/icons/",
+]
+
+[default]
+# Recovery codes and hex test vectors are not words.
+extend-ignore-re = [
+    "[0-9A-Z]{4}(-[0-9A-Z]{4}){3,}",
+    "\\b[0-9a-f]{32,}\\b",
+]

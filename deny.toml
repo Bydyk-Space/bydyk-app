@@ -1,0 +1,52 @@
+# cargo-deny: checks every Rust dependency for known vulnerabilities, licence
+# compatibility and where it comes from. Run with `cargo deny check`.
+
+[graph]
+# The platforms Daybook ships on. Dependencies for other targets are ignored.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+all-features = true
+
+[advisories]
+# Fail on any RustSec advisory, including unmaintained crates. An exception
+# goes in `ignore` with the reason and what would let it be removed.
+ignore = []
+
+[licenses]
+# Licences that can be combined into an MIT-licensed application. Anything not
+# listed fails, so a new licence is always a deliberate decision.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "Unicode-3.0", # ICU data tables, via url/idna
+    "Zlib",
+    # Weak copyleft that applies per file. Fine for crates used unmodified
+    # (Servo's CSS parser inside the webview stack); a patched copy would have
+    # to publish its changes.
+    "MPL-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+]
+confidence-threshold = 0.9
+
+# SQLite itself is public domain ("blessing") and the bundled libtomcrypt is
+# public domain or WTFPL. Allowed for this one crate, not in general.
+[[licenses.exceptions]]
+crate = "sqlcipher-src"
+allow = ["blessing", "WTFPL"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io. No git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

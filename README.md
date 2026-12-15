@@ -1,0 +1,111 @@
+# Daybook
+
+Local-first task management and calendar planning for the desktop. Your data lives in an encrypted
+SQLite file on your own machine.
+
+**Status:** early development. The foundations are in place (encrypted storage, recovery code,
+typed bridge between the Rust backend and the UI); tasks, events and calendars are next. See
+[docs/roadmap.md](docs/roadmap.md) for the plan and [docs/requirements.md](docs/requirements.md)
+for what Daybook is meant to do.
+
+## Layout
+
+```text
+backend/
+  engine/        All storage and rules. No UI, no Tauri. Reusable on mobile later.
+    migrations/  Numbered SQL migrations, embedded in the binary
+    src/         vault.rs is the entry point; changes.rs is the only write path for synced data
+  app/           The Tauri shell: window, OS keychain, commands. Builds the `daybook` executable.
+frontend/        Svelte user interface. Renders and collects input only.
+  src/lib/bindings.ts   Generated from the Rust commands. Do not edit.
+docs/            Requirements and roadmap
+```
+
+The Cargo workspace (`Cargo.toml`) and the pnpm workspace (`package.json`) both sit at the root, so
+every command below runs from the repository root.
+
+Two rules keep the split honest:
+
+- **Rules go in the engine.** A command in `backend/app` locks the vault, calls the engine and
+  converts the error. The frontend never decides anything about data.
+- **Synced data is written through `Writer`** (`engine/src/changes.rs`), never with direct SQL, so
+  every field edit lands in the change log that sync will use. New synced tables are registered in
+  `SYNCED_TABLES`.
+
+## Develop
+
+You need [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml` and installed
+automatically), Node 24, [pnpm](https://pnpm.io) and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
+
+```sh
+pnpm install
+pnpm dev
+```
+
+| Command         | What it does                                                |
+| --------------- | ----------------------------------------------------------- |
+| `pnpm dev`      | Run the app with hot reload                                 |
+| `pnpm test`     | Rust tests                                                  |
+| `pnpm check`    | TypeScript and Svelte type check                            |
+| `pnpm lint`     | Prettier and ESLint                                         |
+| `pnpm format`   | Format everything (Prettier and rustfmt)                    |
+| `pnpm bindings` | Regenerate `frontend/src/lib/bindings.ts` from the commands |
+| `pnpm build`    | Build installers                                            |
+
+### Checks before commit and push
+
+Checks run through [pre-commit](https://pre-commit.com). Install it, then once per clone:
+
+```sh
+pre-commit install
+```
+
+- **On commit:** file hygiene, secret scanning (gitleaks), spelling (typos), Prettier, ESLint,
+  svelte-check, rustfmt and Clippy. Only the tools for the files you changed run.
+- **On push:** the Rust tests, a check that the generated bindings are committed, and
+  `cargo deny check` (install with `cargo install cargo-deny --locked`).
+
+CI runs the same checks on macOS, Linux and Windows, plus a weekly dependency audit.
+
+### Code standards
+
+- **Lints are errors.** The lint set is in the root `Cargo.toml`: Clippy's pedantic group, no
+  `unsafe`, and no `unwrap`, `expect`, `panic!` or unchecked indexing outside tests. An exception
+  is written as `#[expect(lint, reason = "...")]` at the narrowest scope that works.
+- **Dependencies are audited.** `deny.toml` fails the build on a known vulnerability, an
+  unmaintained crate, a licence that is not on the allow-list, or a crate from outside crates.io.
+- **Formats that users depend on are pinned by tests.** The key-derivation labels and the recovery
+  code format must never change; a test fails if they do.
+
+### Debug builds are kept apart from real data
+
+A debug build stores its database in a `dev` subfolder of the app data directory and keeps its key
+in a plain file there (`dev-root.key`) instead of the system keychain. macOS ties a keychain entry
+to the exact binary that created it, so an unsigned debug binary would prompt for the keychain
+password after every rebuild. To exercise the real keychain in a debug build, set
+`DAYBOOK_KEYSTORE=os`. Release builds always use the system keychain; the file store is compiled
+out.
+
+To start again from a clean first run, delete the `dev` folder:
+
+| System  | App data directory                          |
+| ------- | ------------------------------------------- |
+| macOS   | `~/Library/Application Support/app.daybook` |
+| Linux   | `~/.local/share/app.daybook`                |
+| Windows | `%APPDATA%\app.daybook`                     |
+
+## Encryption
+
+- The database is encrypted with SQLCipher. There is no unencrypted mode; if encryption is
+  unavailable or the key is wrong, opening fails.
+- One random 32-byte root key per user is kept in the OS keychain. The database key (and later the
+  sync key) is derived from it with HKDF-SHA256.
+- The recovery code is the root key in Crockford base32 with a checksum. It is shown at first
+  launch, can be copied or saved to a file, and is the only way back if the keychain entry is lost.
+- On a system with no keychain, the root key is stored in a file encrypted with a passphrase
+  (Argon2id, XChaCha20-Poly1305).
+
+## Licence
+
+[MIT](LICENSE)

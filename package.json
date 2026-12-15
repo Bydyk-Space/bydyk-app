@@ -1,0 +1,25 @@
+{
+  "name": "daybook",
+  "version": "0.1.0",
+  "description": "Local-first task management and calendar planning",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.17.0",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri",
+    "check": "pnpm --filter frontend check",
+    "lint": "prettier --check . && pnpm --filter frontend lint",
+    "format": "prettier --write . && cargo fmt --all",
+    "test": "cargo test --workspace",
+    "bindings": "cargo test -p app export_bindings"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "prettier": "^3.10.3",
+    "prettier-plugin-svelte": "^4.2.0",
+    "svelte": "^5.61.0"
+  }
+}

@@ -1,0 +1,112 @@
+# Checks that run before a commit is created, and heavier ones before a push.
+#
+# One-time setup after cloning (needs https://pre-commit.com):
+#   pre-commit install
+#
+# Run everything by hand:
+#   pre-commit run --all-files
+#   pre-commit run --all-files --hook-stage pre-push
+
+minimum_pre_commit_version: "3.2.0"
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+
+# Generated files are checked by the tools that produce them.
+exclude: ^(frontend/src/lib/bindings\.ts|pnpm-lock\.yaml|Cargo\.lock)$
+
+repos:
+  # --- Basic hygiene for every file ---------------------------------------
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-symlinks
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+      - id: check-added-large-files
+        args: [--maxkb=500]
+      - id: detect-private-key
+
+  # --- Secrets ---------------------------------------------------------------
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
+    hooks:
+      - id: gitleaks
+
+  # --- Spelling in code, comments and docs --------------------------------
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+    hooks:
+      - id: typos
+        # Report only; the hook's default rewrites files.
+        args: [--force-exclude]
+
+  # --- Project tools, run from the local toolchain --------------------------
+  - repo: local
+    hooks:
+      - id: prettier
+        name: prettier (format frontend, docs and config)
+        entry: pnpm exec prettier --write --ignore-unknown
+        language: system
+        types_or: [svelte, ts, javascript, json, css, html, markdown, yaml]
+
+      - id: eslint
+        name: eslint (frontend)
+        entry: pnpm --filter frontend lint
+        language: system
+        files: ^frontend/
+        pass_filenames: false
+
+      - id: svelte-check
+        name: svelte-check (frontend types)
+        entry: pnpm --filter frontend check
+        language: system
+        files: ^frontend/
+        pass_filenames: false
+
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      - id: cargo-clippy
+        name: cargo clippy (warnings are errors)
+        entry: cargo clippy --workspace --all-targets -- -D warnings
+        language: system
+        files: (\.rs|Cargo\.toml|Cargo\.lock|clippy\.toml)$
+        pass_filenames: false
+
+      # Before a push: the slower checks.
+      - id: cargo-test
+        name: cargo test
+        entry: cargo test --workspace
+        language: system
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false
+
+      - id: bindings-up-to-date
+        name: TypeScript bindings match the Rust commands
+        # The tests above regenerate the file; any difference was not committed.
+        entry: git diff --exit-code -- frontend/src/lib/bindings.ts
+        language: system
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false
+
+      - id: cargo-deny
+        name: cargo deny (advisories, licences, sources)
+        entry: cargo deny check
+        language: system
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false

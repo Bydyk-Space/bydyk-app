@@ -1,0 +1,22 @@
+//! Daybook's core: storage, rules and (later) sync.
+//!
+//! This crate has no UI and does not depend on Tauri, so the same code can sit
+//! behind the desktop shell today and a mobile shell later. A shell provides a
+//! [`keystore::KeyStore`] and a data directory, and drives a [`vault::Vault`].
+
+pub mod changes;
+pub mod db;
+pub mod error;
+pub mod hlc;
+pub mod ids;
+pub mod keyfile;
+pub mod keys;
+pub mod keystore;
+pub mod migrations;
+pub mod recovery;
+pub mod scopes;
+pub mod settings;
+pub mod vault;
+
+pub use error::{Error, Result};
+pub use vault::{Status, Unlock, Vault};

@@ -1,0 +1,288 @@
+//! Schema migrations.
+//!
+//! Migrations are numbered, embedded in the binary, and only ever go forward.
+//! The schema version is SQLite's `user_version`. Before an existing database
+//! is upgraded, a copy of the file is put in the backups folder; the copy is
+//! encrypted with the same key as the original.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::Connection;
+
+use crate::error::{Error, Result};
+
+#[derive(Debug)]
+pub struct Migration {
+    pub version: u32,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+/// Append only. Never edit or reorder a migration that has shipped.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "foundations",
+    sql: include_str!("../migrations/0001_foundations.sql"),
+}];
+
+const BACKUPS_TO_KEEP: usize = 5;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Report {
+    pub from: u32,
+    pub to: u32,
+    pub backup: Option<PathBuf>,
+}
+
+pub fn migrate(conn: &mut Connection, db_path: &Path, backup_dir: &Path) -> Result<Report> {
+    migrate_with(conn, db_path, backup_dir, MIGRATIONS)
+}
+
+pub fn migrate_with(
+    conn: &mut Connection,
+    db_path: &Path,
+    backup_dir: &Path,
+    migrations: &[Migration],
+) -> Result<Report> {
+    let latest = migrations.last().map_or(0, |m| m.version);
+    let current = schema_version(conn)?;
+
+    if current > latest {
+        return Err(Error::DatabaseTooNew {
+            found: current,
+            supported: latest,
+        });
+    }
+    if current == latest {
+        return Ok(Report {
+            from: current,
+            to: current,
+            backup: None,
+        });
+    }
+
+    // A brand-new database has nothing worth copying.
+    let backup = if current > 0 {
+        Some(back_up(conn, db_path, backup_dir, current)?)
+    } else {
+        None
+    };
+
+    for migration in migrations.iter().filter(|m| m.version > current) {
+        log::info!(
+            "applying migration {} ({})",
+            migration.version,
+            migration.name
+        );
+        let tx = conn.transaction()?;
+        tx.execute_batch(migration.sql)?;
+        tx.pragma_update(None, "user_version", migration.version)?;
+        tx.commit()?;
+    }
+
+    Ok(Report {
+        from: current,
+        to: latest,
+        backup,
+    })
+}
+
+pub fn schema_version(conn: &Connection) -> Result<u32> {
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+fn back_up(conn: &Connection, db_path: &Path, backup_dir: &Path, version: u32) -> Result<PathBuf> {
+    // Fold the write-ahead log into the main file so the copy is complete.
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+
+    fs::create_dir_all(backup_dir)?;
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let target = backup_dir.join(format!("daybook-schema{version}-{millis}.db"));
+    fs::copy(db_path, &target)?;
+    log::info!("backed up the database to {}", target.display());
+
+    prune(backup_dir);
+    Ok(target)
+}
+
+/// Keeps the newest few backups. Failure here must not block an upgrade.
+fn prune(backup_dir: &Path) {
+    let Ok(entries) = fs::read_dir(backup_dir) else {
+        return;
+    };
+    let mut backups: Vec<(SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("daybook-schema") && name.ends_with(".db")
+        })
+        .filter_map(|entry| {
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            Some((modified, entry.path()))
+        })
+        .collect();
+    backups.sort();
+    let excess = backups.len().saturating_sub(BACKUPS_TO_KEEP);
+    for (_, path) in backups.into_iter().take(excess) {
+        if let Err(e) = fs::remove_file(&path) {
+            log::warn!("could not remove old backup {}: {e}", path.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+    use crate::keys::{KEY_LEN, RootKey};
+
+    const V1: Migration = Migration {
+        version: 1,
+        name: "one",
+        sql: "CREATE TABLE things (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO things (name) VALUES ('kept');",
+    };
+    const V2: Migration = Migration {
+        version: 2,
+        name: "two",
+        sql: "ALTER TABLE things ADD COLUMN colour TEXT;",
+    };
+    const BROKEN: Migration = Migration {
+        version: 2,
+        name: "broken",
+        sql: "ALTER TABLE things ADD COLUMN colour TEXT; THIS IS NOT SQL;",
+    };
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                dir: tempfile::tempdir().expect("tempdir"),
+            }
+        }
+        fn db_path(&self) -> PathBuf {
+            self.dir.path().join("daybook.db")
+        }
+        fn backups(&self) -> PathBuf {
+            self.dir.path().join("backups")
+        }
+        fn open(&self) -> Connection {
+            let key = RootKey::from_bytes([3; KEY_LEN]).database_key();
+            db::open(&self.db_path(), &key).expect("open")
+        }
+        fn migrate(&self, conn: &mut Connection, migrations: &[Migration]) -> Result<Report> {
+            migrate_with(conn, &self.db_path(), &self.backups(), migrations)
+        }
+    }
+
+    #[test]
+    fn a_new_database_reaches_the_latest_version_without_a_backup() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        let report = fixture.migrate(&mut conn, &[V1, V2]).expect("migrate");
+        assert_eq!(
+            report,
+            Report {
+                from: 0,
+                to: 2,
+                backup: None
+            }
+        );
+        assert_eq!(schema_version(&conn).expect("version"), 2);
+        assert!(!fixture.backups().exists());
+    }
+
+    #[test]
+    fn migrating_twice_does_nothing_the_second_time() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, &[V1]).expect("first");
+        let report = fixture.migrate(&mut conn, &[V1]).expect("second");
+        assert_eq!(
+            report,
+            Report {
+                from: 1,
+                to: 1,
+                backup: None
+            }
+        );
+    }
+
+    #[test]
+    fn an_upgrade_backs_up_first_and_keeps_the_data() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, &[V1]).expect("to v1");
+
+        let report = fixture.migrate(&mut conn, &[V1, V2]).expect("to v2");
+        let backup = report.backup.expect("a backup was made");
+        assert!(backup.is_file());
+        assert!(!db::is_plain_sqlite(&backup).expect("header"));
+
+        let name: String = conn
+            .query_row("SELECT name FROM things WHERE colour IS NULL", [], |row| {
+                row.get(0)
+            })
+            .expect("row survives with the new column");
+        assert_eq!(name, "kept");
+
+        // The backup opens with the same key and is still at the old version.
+        let key = RootKey::from_bytes([3; KEY_LEN]).database_key();
+        let old = db::open(&backup, &key).expect("open backup");
+        assert_eq!(schema_version(&old).expect("version"), 1);
+    }
+
+    #[test]
+    fn a_failed_migration_changes_nothing() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, &[V1]).expect("to v1");
+
+        assert!(fixture.migrate(&mut conn, &[V1, BROKEN]).is_err());
+        assert_eq!(schema_version(&conn).expect("version"), 1);
+        let columns: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('things')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count columns");
+        assert_eq!(columns, 2, "the half-applied column was rolled back");
+    }
+
+    #[test]
+    fn a_newer_database_is_refused() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, &[V1, V2]).expect("to v2");
+        assert!(matches!(
+            fixture.migrate(&mut conn, &[V1]),
+            Err(Error::DatabaseTooNew {
+                found: 2,
+                supported: 1
+            })
+        ));
+    }
+
+    #[test]
+    fn shipped_migrations_are_numbered_in_order() {
+        for (index, migration) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(migration.version as usize, index + 1);
+        }
+    }
+
+    #[test]
+    fn shipped_migrations_apply_to_a_new_database() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        let report = fixture.migrate(&mut conn, MIGRATIONS).expect("migrate");
+        assert_eq!(report.to as usize, MIGRATIONS.len());
+    }
+}

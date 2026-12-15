@@ -1,0 +1,28 @@
+# Operating system and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Dependencies
+node_modules/
+
+# Frontend build output
+/frontend/build/
+/frontend/.svelte-kit/
+vite.config.*.timestamp-*
+
+# Rust build output
+/target/
+
+# Tauri: generated capability schemas and mobile projects
+/backend/app/gen/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# A saved recovery code must never be committed
+*recovery-code*.txt

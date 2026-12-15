@@ -1,0 +1,10 @@
+# Generated
+/frontend/build
+/frontend/.svelte-kit
+/frontend/src/lib/bindings.ts
+/target
+/backend/app/gen
+pnpm-lock.yaml
+
+# Rust is formatted by rustfmt
+/backend/**/*.rs
