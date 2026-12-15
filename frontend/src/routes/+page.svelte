@@ -2,7 +2,8 @@
   import { rescheduleTask } from "#lib/actions.ts";
   import { app, call } from "#lib/app.svelte.ts";
   import { commands, type Upcoming } from "#lib/bindings.ts";
-  import IconButton from "#lib/components/IconButton.svelte";
+  import AddMenu from "#lib/components/AddMenu.svelte";
+  import EventRow from "#lib/components/EventRow.svelte";
   import TaskRow from "#lib/components/TaskRow.svelte";
   import { dayName, shortDate } from "#lib/dates.ts";
   import { drag } from "#lib/drag.svelte.ts";
@@ -17,11 +18,6 @@
       .then((loaded) => (upcoming = loaded))
       .catch((error) => app.fail(error));
   });
-
-  /** Opens the task dialog for a new task, due today unless changed there. */
-  function newTask() {
-    app.taskEditor = { mode: "new", scopeId: null, date: upcoming?.today ?? null };
-  }
 
   function dragOver(event: DragEvent, date: string) {
     if (drag.taskId === null) return;
@@ -52,7 +48,8 @@
 <div class="page">
   <div class="page-header">
     <h1>Upcoming</h1>
-    <IconButton icon="plus" label="Add task" onclick={newTask} />
+    <!-- A new task or event starts on today unless changed in its dialog. -->
+    <AddMenu date={upcoming?.today ?? null} />
   </div>
 
   {#if upcoming}
@@ -82,14 +79,18 @@
           <strong>{dayName(day.date, today)}</strong>
           · {shortDate(day.date, today)}
         </h2>
-        {#if day.tasks.length > 0}
+        {#if day.entries.length > 0}
           <ul>
-            {#each day.tasks as task (task.id)}
-              <TaskRow {task} {today} showScope />
+            {#each day.entries as entry (entry.kind === "task" ? entry.task.id : entry.event.id)}
+              {#if entry.kind === "task"}
+                <TaskRow task={entry.task} {today} showScope />
+              {:else}
+                <EventRow {entry} />
+              {/if}
             {/each}
           </ul>
         {:else if day.date === today}
-          <p class="empty">Nothing due today.</p>
+          <p class="empty">Nothing on today.</p>
         {/if}
       </section>
     {/each}

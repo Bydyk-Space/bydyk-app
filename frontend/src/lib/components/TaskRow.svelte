@@ -13,6 +13,8 @@
     showScope?: boolean;
     /** Show the due date as well as the time (lists not grouped by day). */
     showDate?: boolean;
+    /** Show the event the task belongs to (everywhere but the event's own list). */
+    showEvent?: boolean;
     /** Called with a dragged task's id when it is dropped on this row. */
     ondropon?: (taskId: string) => void;
     onmoveup?: () => void;
@@ -24,6 +26,7 @@
     today,
     showScope = false,
     showDate = false,
+    showEvent = true,
     ondropon,
     onmoveup,
     onmovedown,
@@ -102,6 +105,9 @@
     {/if}
     {#if when}
       <span class="when" class:overdue={task.overdue} title={entered}>{when}</span>
+    {/if}
+    {#if showEvent && task.eventTitle}
+      <span class="tag event" title="Belongs to this event">{task.eventTitle}</span>
     {/if}
     {#if showScope && scopeName}
       <span class="tag">{scopeName}</span>
@@ -208,6 +214,15 @@
     border: 1px solid var(--border);
     border-radius: 999px;
     white-space: nowrap;
+  }
+
+  .tag.event {
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-color: transparent;
+    background: var(--accent-soft);
+    color: var(--accent);
   }
 
   .moves {

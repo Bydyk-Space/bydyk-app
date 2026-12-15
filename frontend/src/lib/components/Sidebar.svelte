@@ -24,6 +24,16 @@
         Upcoming
       </a>
     </li>
+    <li>
+      <a
+        class="link"
+        href={resolve("/calendar")}
+        aria-current={current(resolve("/calendar"))}
+        onclick={onnavigate}
+      >
+        Calendar
+      </a>
+    </li>
   </ul>
 
   <div class="heading">
@@ -37,8 +47,8 @@
         <input
           type="checkbox"
           checked={scope.visible}
-          aria-label={`Show ${scope.name} in Upcoming`}
-          title="Show in Upcoming"
+          aria-label={`Show ${scope.name} in Upcoming and Calendar`}
+          title="Show in Upcoming and Calendar"
           onchange={(event) => setScopeVisible(scope.id, event.currentTarget.checked)}
         />
         <a class="link" {href} aria-current={current(href)} onclick={onnavigate}>

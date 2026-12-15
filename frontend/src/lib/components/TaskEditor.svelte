@@ -1,10 +1,13 @@
 <script lang="ts">
   import { addTask, deleteTask, saveTask } from "#lib/actions.ts";
-  import { app, type TaskEditorState } from "#lib/app.svelte.ts";
-  import { ANYWHERE_ON_EARTH, localToday, systemZone } from "#lib/dates.ts";
+  import { app, call, type TaskEditorState } from "#lib/app.svelte.ts";
+  import { commands, type Event } from "#lib/bindings.ts";
+  import { localToday } from "#lib/dates.ts";
+  import { eventDates } from "#lib/events.ts";
   import DateField from "./DateField.svelte";
   import TimeField from "./TimeField.svelte";
-  import ZoneField from "./ZoneField.svelte";
+  import Toast from "./Toast.svelte";
+  import ZoneChoice from "./ZoneChoice.svelte";
 
   // One modal dialog for the whole app, used both to add a task and to change
   // one. It opens whenever `app.taskEditor` is set and works on its own copy
@@ -19,6 +22,10 @@
   let time = $state("");
   let zone = $state("");
   let startDate = $state("");
+  /** The event the task belongs to; "" for none. */
+  let eventId = $state("");
+  /** The events a task can be linked to, loaded each time the dialog opens. */
+  let events = $state<Event[]>([]);
 
   let zoneProblem = $state<string | null>(null);
   let defaultZone = $derived(app.settings.defaultZone ?? "");
@@ -35,6 +42,10 @@
   });
 
   function fill(state: TaskEditorState) {
+    zoneProblem = null;
+    call(commands.listEvents())
+      .then((loaded) => (events = loaded))
+      .catch((error) => app.fail(error));
     if (state.mode === "edit") {
       const task = state.task;
       title = task.title;
@@ -44,6 +55,7 @@
       time = task.due?.time ?? "";
       zone = task.due?.zone ?? "";
       startDate = task.startDate ?? "";
+      eventId = task.eventId ?? "";
     } else {
       title = "";
       notes = "";
@@ -52,6 +64,7 @@
       time = "";
       zone = "";
       startDate = "";
+      eventId = state.eventId ?? "";
     }
   }
 
@@ -89,6 +102,7 @@
             scopeId,
             due,
             startDate: startDate || null,
+            eventId: eventId || null,
           })
         : await addTask({
             title,
@@ -96,6 +110,7 @@
             due,
             startDate: startDate || null,
             notes: notes || null,
+            eventId: eventId || null,
           });
     busy = false;
     if (saved) app.taskEditor = null;
@@ -135,37 +150,11 @@
       </div>
 
       {#if date && time}
-        <ZoneField
+        <ZoneChoice
           bind:value={zone}
           bind:problem={zoneProblem}
-          label="Time zone"
-          placeholder={`Wherever I am (now ${systemZone})`}
+          pinned={`Due at ${time} in ${zone}`}
         />
-        <p class="hint" aria-live="polite">
-          {#if zoneProblem}
-            {zoneProblem}
-          {:else if zone}
-            Due at {time} in {zone}; shown in your local time.
-          {:else}
-            Leave empty for a time that follows you. Set a zone for a deadline fixed somewhere else.
-          {/if}
-        </p>
-        <div class="presets">
-          {#if defaultZone && defaultZone !== systemZone}
-            <button class="button" type="button" onclick={() => (zone = defaultZone)}>
-              {defaultZone}
-            </button>
-          {/if}
-          <button class="button" type="button" onclick={() => (zone = systemZone)}>
-            {systemZone}
-          </button>
-          <button class="button" type="button" onclick={() => (zone = ANYWHERE_ON_EARTH)}>
-            Anywhere on Earth
-          </button>
-          {#if zone}
-            <button class="button plain" type="button" onclick={() => (zone = "")}>Clear</button>
-          {/if}
-        </div>
       {/if}
     </fieldset>
 
@@ -174,6 +163,21 @@
       <DateField bind:value={startDate} label="Hide until" addLabel="Add start date" />
       <p class="hint">Optional. The task stays out of Upcoming before this day.</p>
     </fieldset>
+
+    {#if events.length > 0}
+      <label class="field">
+        <span>Event</span>
+        <select bind:value={eventId}>
+          <option value="">None</option>
+          {#each events as event (event.id)}
+            <option value={event.id}>
+              {event.title} · {eventDates(event, localToday())}
+            </option>
+          {/each}
+        </select>
+        <span class="hint">A task that belongs to an event is deleted along with it.</span>
+      </label>
+    {/if}
 
     <label class="field">
       <span>Notes</span>
@@ -191,6 +195,7 @@
       </button>
     </div>
   </form>
+  <Toast layer="task" />
 </dialog>
 
 <style>
@@ -218,12 +223,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem 1rem;
-  }
-
-  .presets {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
   }
 
   .notes {

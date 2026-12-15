@@ -17,16 +17,18 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::agenda::{self, Calendar, Upcoming};
 use crate::changes::{self, Writer};
 use crate::dates::Now;
 use crate::error::{Error, Result};
+use crate::events::{self, ConferenceStatus, Event, EventEdit, NewEvent};
 use crate::hlc::{self, Clock};
 use crate::keyfile::{self, KdfParams, KeyFile};
 use crate::keys::RootKey;
 use crate::keystore::KeyStore;
-use crate::scopes::{self, Scope};
-use crate::settings::{self, Settings, Theme};
-use crate::tasks::{self, NewTask, Task, TaskEdit, Upcoming};
+use crate::scopes::{self, Removed, Scope};
+use crate::settings::{self, Settings, Theme, WeekStart};
+use crate::tasks::{self, NewTask, Task, TaskEdit};
 use crate::trash::{self, Trash};
 use crate::{db, migrations, recovery};
 
@@ -262,18 +264,19 @@ impl Vault {
         self.write(|w| scopes::move_before(w, id, before))
     }
 
-    /// Deletes a scope and every task in it. Returns how many tasks went with it.
-    pub fn delete_scope(&mut self, id: &str) -> Result<u32> {
+    /// Deletes a scope with every task and event in it. Returns how many went with it.
+    pub fn delete_scope(&mut self, id: &str) -> Result<Removed> {
         let now = self.now();
         self.write(|w| scopes::delete(w, id, &now))
     }
 
-    /// Brings back a deleted scope and the tasks deleted with it.
+    /// Brings back a deleted scope and the tasks and events deleted with it.
     pub fn restore_scope(&mut self, id: &str) -> Result<()> {
         self.write(|w| scopes::restore(w, id))
     }
 
-    /// Switches a scope on or off in the upcoming list. A device-local setting.
+    /// Switches a scope on or off in the upcoming list and the calendar. A
+    /// device-local setting.
     pub fn set_scope_visible(&mut self, id: &str, visible: bool) -> Result<()> {
         let conn = &self.opened()?.conn;
         scopes::require_live(conn, id)?;
@@ -286,10 +289,18 @@ impl Vault {
         tasks::get(&self.opened()?.conn, id, &self.now())
     }
 
+    /// Overdue tasks, then today and the next seven days.
     pub fn upcoming(&self) -> Result<Upcoming> {
         let conn = &self.opened()?.conn;
         let hidden = settings::hidden_scopes(conn)?;
-        tasks::upcoming(conn, &hidden, &self.now())
+        agenda::upcoming(conn, &hidden, &self.now())
+    }
+
+    /// The days `from..=to` (`YYYY-MM-DD`) with their tasks and events.
+    pub fn calendar(&self, from: &str, to: &str) -> Result<Calendar> {
+        let conn = &self.opened()?.conn;
+        let hidden = settings::hidden_scopes(conn)?;
+        agenda::calendar(conn, &hidden, from, to, &self.now())
     }
 
     pub fn scope_tasks(&self, scope_id: &str, include_completed: bool) -> Result<Vec<Task>> {
@@ -333,6 +344,51 @@ impl Vault {
         self.write(|w| tasks::restore(w, id))
     }
 
+    // ------------------------------------------------------------- events
+
+    pub fn event(&self, id: &str) -> Result<Event> {
+        events::get(&self.opened()?.conn, id, &self.now())
+    }
+
+    /// Every event, the latest start first.
+    pub fn events(&self) -> Result<Vec<Event>> {
+        events::list(&self.opened()?.conn, &self.now())
+    }
+
+    /// The tasks linked to an event, open ones first.
+    pub fn event_tasks(&self, event_id: &str) -> Result<Vec<Task>> {
+        let conn = &self.opened()?.conn;
+        events::require_live(conn, event_id)?;
+        tasks::for_event(conn, event_id, &self.now())
+    }
+
+    pub fn create_event(&mut self, new: &NewEvent) -> Result<Event> {
+        let now = self.now();
+        let id = self.write(|w| events::create(w, new, &now))?;
+        self.event(&id)
+    }
+
+    pub fn update_event(&mut self, id: &str, edit: &EventEdit) -> Result<Event> {
+        self.write(|w| events::update(w, id, edit))?;
+        self.event(id)
+    }
+
+    /// Sets a conference's status.
+    pub fn set_conference_status(&mut self, id: &str, status: ConferenceStatus) -> Result<()> {
+        self.write(|w| events::set_conference_status(w, id, status))
+    }
+
+    /// Deletes an event and the tasks linked to it. Returns how many tasks went with it.
+    pub fn delete_event(&mut self, id: &str) -> Result<u32> {
+        let now = self.now();
+        self.write(|w| events::delete(w, id, &now))
+    }
+
+    /// Brings back a deleted event and the tasks deleted with it.
+    pub fn restore_event(&mut self, id: &str) -> Result<()> {
+        self.write(|w| events::restore(w, id))
+    }
+
     // -------------------------------------------------------------- trash
 
     pub fn trash(&self) -> Result<Trash> {
@@ -355,6 +411,12 @@ impl Vault {
     pub fn set_theme(&mut self, theme: Theme) -> Result<Settings> {
         let open = self.opened()?;
         settings::set_theme(&open.conn, theme)?;
+        settings::load(&open.conn)
+    }
+
+    pub fn set_week_start(&mut self, week_start: WeekStart) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_week_start(&open.conn, week_start)?;
         settings::load(&open.conn)
     }
 

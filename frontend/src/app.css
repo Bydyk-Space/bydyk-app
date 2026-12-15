@@ -210,6 +210,37 @@ textarea {
   font-size: 0.875rem;
 }
 
+/* A row of radio buttons drawn as one control with the choice highlighted. */
+.segments {
+  padding: 0.1875rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--sunken);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 0.125rem;
+}
+
+.segments label {
+  padding: 0.375rem 0.25rem;
+  border-radius: 3px;
+  text-align: center;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.segments label.selected {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.segments label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 .error {
   padding: 0.625rem 0.75rem;
   border-radius: var(--radius-small);
@@ -246,6 +277,11 @@ dialog::backdrop {
   max-width: 46rem;
   display: grid;
   gap: 1rem;
+}
+
+/* For content that uses all the room there is, such as the calendar. */
+.page.wide {
+  max-width: none;
 }
 
 .page-header {

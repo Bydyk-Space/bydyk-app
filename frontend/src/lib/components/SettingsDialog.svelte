@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from "#lib/app.svelte.ts";
-  import type { Theme } from "#lib/bindings.ts";
+  import type { Theme, WeekStart } from "#lib/bindings.ts";
   import { systemZone } from "#lib/dates.ts";
   import ZoneField from "./ZoneField.svelte";
 
@@ -11,6 +11,12 @@
     { value: "system", label: "Auto" },
     { value: "light", label: "Light" },
     { value: "dark", label: "Dark" },
+  ];
+
+  const weekStarts: { value: WeekStart; label: string }[] = [
+    { value: "monday", label: "Monday" },
+    { value: "sunday", label: "Sunday" },
+    { value: "saturday", label: "Saturday" },
   ];
 
   let dialog = $state<HTMLDialogElement>();
@@ -41,6 +47,10 @@
   function chooseTheme(theme: Theme) {
     app.setTheme(theme).catch((error) => app.fail(error));
   }
+
+  function chooseWeekStart(weekStart: WeekStart) {
+    app.setWeekStart(weekStart).catch((error) => app.fail(error));
+  }
 </script>
 
 <dialog bind:this={dialog} onclose={() => (open = false)} aria-labelledby="settings-title">
@@ -67,11 +77,31 @@
   </fieldset>
 
   <fieldset>
+    <legend>Week starts on</legend>
+    <div class="segments">
+      {#each weekStarts as day (day.value)}
+        <label class:selected={app.settings.weekStart === day.value}>
+          <input
+            class="visually-hidden"
+            type="radio"
+            name="week-start"
+            value={day.value}
+            checked={app.settings.weekStart === day.value}
+            onchange={() => chooseWeekStart(day.value)}
+          />
+          {day.label}
+        </label>
+      {/each}
+    </div>
+    <p class="hint">The first column of the calendar.</p>
+  </fieldset>
+
+  <fieldset>
     <legend>Default time zone</legend>
     <ZoneField
       bind:value={zone}
       bind:problem={zoneProblem}
-      label="Zone for new task times"
+      label="Zone for new times"
       placeholder="None: times follow me"
       onchange={saveZone}
     />
@@ -79,10 +109,10 @@
       {#if zoneProblem}
         {zoneProblem}
       {:else if zone}
-        When you give a task a time, it starts pinned to {zone}. You can change or clear the zone on
-        each task.
+        When you give a task or an event a time, it starts pinned to {zone}. You can change or clear
+        the zone each time.
       {:else}
-        With no default, a task's time means that time wherever you are.
+        With no default, a time means that time wherever you are.
       {/if}
     </p>
     <div class="presets">
@@ -117,35 +147,6 @@
     padding: 0;
     margin-bottom: 0.375rem;
     font-weight: 550;
-  }
-
-  .segments {
-    padding: 0.1875rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-small);
-    background: var(--sunken);
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.125rem;
-  }
-
-  label {
-    padding: 0.375rem 0;
-    border-radius: 3px;
-    text-align: center;
-    color: var(--text-muted);
-    cursor: pointer;
-  }
-
-  label.selected {
-    background: var(--surface);
-    color: var(--text);
-    font-weight: 600;
-  }
-
-  label:has(:focus-visible) {
-    outline: 2px solid var(--focus);
-    outline-offset: 1px;
   }
 
   .presets {

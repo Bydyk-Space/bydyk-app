@@ -7,8 +7,22 @@ function toDate(day: string): Date {
   return new Date(year ?? 1970, (month ?? 1) - 1, date ?? 1);
 }
 
-function daysBetween(from: string, to: string): number {
+/** A local Date as `YYYY-MM-DD`. */
+function toDay(date: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+}
+
+/** Whole days from one `YYYY-MM-DD` to another; negative when `to` is earlier. */
+export function daysBetween(from: string, to: string): number {
   return Math.round((toDate(to).getTime() - toDate(from).getTime()) / 86_400_000);
+}
+
+/** The day `days` after `day`. */
+export function addDays(day: string, days: number): string {
+  const date = toDate(day);
+  date.setDate(date.getDate() + days);
+  return toDay(date);
 }
 
 const weekdayAndDate = new Intl.DateTimeFormat(undefined, {
@@ -21,6 +35,14 @@ const withYear = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
   year: "numeric",
+});
+const dateOnly = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const weekdayShort = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const monthAndYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const fullDate = new Intl.DateTimeFormat(undefined, {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
 });
 
 /** "Today", "Tomorrow", "Yesterday", or the weekday name for the coming week. */
@@ -39,11 +61,80 @@ export function shortDate(day: string, today: string): string {
   return sameYear ? weekdayAndDate.format(toDate(day)) : withYear.format(toDate(day));
 }
 
+/** "14 Dec" or "14–16 Dec", with the year when it is not this year. */
+export function dateRange(from: string, to: string, today: string): string {
+  const year = from.slice(0, 4) === today.slice(0, 4) ? dateOnly : withYear;
+  return from === to ? year.format(toDate(from)) : year.formatRange(toDate(from), toDate(to));
+}
+
+/** "Monday 14 December", for naming a day to a screen reader. */
+export function longDate(day: string): string {
+  return fullDate.format(toDate(day));
+}
+
 /** Today on this computer's calendar, as `YYYY-MM-DD`. Only a starting value for date fields. */
 export function localToday(): string {
-  const now = new Date();
+  return toDay(new Date());
+}
+
+// ---------------------------------------------------------------- months
+// A month is `YYYY-MM`. The calendar shows whole weeks, so its first and last
+// days usually belong to the neighbouring months.
+
+/** "December 2026". */
+export function monthTitle(month: string): string {
+  return monthAndYear.format(toDate(`${month}-01`));
+}
+
+/** The month `by` months after `month`. */
+export function shiftMonth(month: string, by: number): string {
+  const date = toDate(`${month}-01`);
+  date.setMonth(date.getMonth() + by);
+  return toDay(date).slice(0, 7);
+}
+
+/** A week-start setting as `Date.getDay` numbers weekdays (0 = Sunday). */
+export function weekdayNumber(weekStart: "monday" | "sunday" | "saturday"): number {
+  return { sunday: 0, monday: 1, saturday: 6 }[weekStart];
+}
+
+/** Short weekday names for a week that starts on `first`: "Mon", "Tue", ... */
+export function weekdayNames(first: number): string[] {
+  // 4 January 1970 was a Sunday.
+  return Array.from({ length: 7 }, (_, index) =>
+    weekdayShort.format(new Date(1970, 0, 4 + first + index)),
+  );
+}
+
+/** The first and last day of the whole weeks that cover `month`. */
+export function monthGrid(month: string, first: number): { from: string; to: string } {
+  const start = toDate(`${month}-01`);
+  const lead = (start.getDay() - first + 7) % 7;
+  const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  const weeks = Math.ceil((lead + daysInMonth) / 7);
+  const from = addDays(`${month}-01`, -lead);
+  return { from, to: addDays(from, weeks * 7 - 1) };
+}
+
+/** The day of the month, 1 to 31. */
+export function dayOfMonth(day: string): number {
+  return Number(day.slice(8, 10));
+}
+
+// ----------------------------------------------------------------- times
+
+/** `HH:MM` moved by `minutes`, kept within the same day. */
+export function addMinutes(time: string, minutes: number): string {
+  const total = minutesOf(time) + minutes;
+  const clamped = Math.min(Math.max(total, 0), 23 * 60 + 59);
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  return `${two(Math.floor(clamped / 60))}:${two(clamped % 60)}`;
+}
+
+/** Minutes since midnight for an `HH:MM` time. */
+export function minutesOf(time: string): number {
+  const [hours, minutes] = time.split(":").map(Number);
+  return (hours ?? 0) * 60 + (minutes ?? 0);
 }
 
 /** The zone this computer is in, such as "Europe/Kyiv". */

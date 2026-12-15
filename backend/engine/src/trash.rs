@@ -1,4 +1,4 @@
-//! The Trash: deleted scopes and tasks, restorable for a while.
+//! The Trash: deleted scopes, events and tasks, restorable for a while.
 //!
 //! Deleting only marks a row. After [`RETENTION_DAYS`] its content is erased:
 //! the text is blanked and the superseded entries in the change log, which
@@ -21,8 +21,11 @@ const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 #[serde(rename_all = "camelCase")]
 pub struct Trash {
     pub scopes: Vec<TrashedScope>,
-    /// Tasks deleted on their own. Tasks deleted with their scope are counted
-    /// on the scope and come back with it.
+    /// Events deleted on their own. Events deleted with their scope are
+    /// counted on the scope and come back with it.
+    pub events: Vec<TrashedEvent>,
+    /// Tasks deleted on their own. Tasks deleted with their scope or event
+    /// are counted there and come back with it.
     pub tasks: Vec<TrashedTask>,
 }
 
@@ -34,7 +37,20 @@ pub struct TrashedScope {
     pub name: String,
     /// Tasks that were deleted with the scope.
     pub task_count: u32,
+    /// Events that were deleted with the scope.
+    pub event_count: u32,
     /// Whole days until the content is erased.
+    pub days_left: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedEvent {
+    pub id: String,
+    pub title: String,
+    /// Tasks that were deleted with the event.
+    pub task_count: u32,
     pub days_left: u32,
 }
 
@@ -52,19 +68,42 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
     let mut statement = conn.prepare(
         "SELECT s.id, s.name, s.deleted_at,
                 (SELECT count(*) FROM tasks t
-                  WHERE t.deletion_id = s.deletion_id AND t.deleted_at IS NOT NULL)
+                  WHERE t.deletion_id = s.deletion_id AND t.deleted_at IS NOT NULL),
+                (SELECT count(*) FROM events e
+                  WHERE e.deletion_id = s.deletion_id AND e.deleted_at IS NOT NULL)
            FROM scopes s
           WHERE s.deleted_at IS NOT NULL AND s.purged_at IS NULL
           ORDER BY s.deleted_at DESC, s.id",
     )?;
     let scopes = statement
         .query_map([], |row| {
-            let task_count: i64 = row.get(3)?;
             Ok(TrashedScope {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 days_left: days_left(row.get(2)?, now),
-                task_count: u32::try_from(task_count).unwrap_or(u32::MAX),
+                task_count: count(row.get(3)?),
+                event_count: count(row.get(4)?),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut statement = conn.prepare(
+        "SELECT e.id, e.title, e.deleted_at,
+                (SELECT count(*) FROM tasks t
+                  WHERE t.deletion_id = e.deletion_id AND t.deleted_at IS NOT NULL)
+           FROM events e
+          WHERE e.deleted_at IS NOT NULL AND e.purged_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM scopes s
+                             WHERE s.deletion_id = e.deletion_id AND s.deleted_at IS NOT NULL)
+          ORDER BY e.deleted_at DESC, e.id",
+    )?;
+    let events = statement
+        .query_map([], |row| {
+            Ok(TrashedEvent {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                days_left: days_left(row.get(2)?, now),
+                task_count: count(row.get(3)?),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -75,6 +114,8 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
           WHERE t.deleted_at IS NOT NULL AND t.purged_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM scopes s
                              WHERE s.deletion_id = t.deletion_id AND s.deleted_at IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM events e
+                             WHERE e.deletion_id = t.deletion_id AND e.deleted_at IS NOT NULL)
           ORDER BY t.deleted_at DESC, t.id",
     )?;
     let tasks = statement
@@ -87,7 +128,29 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    Ok(Trash { scopes, tasks })
+    Ok(Trash {
+        scopes,
+        events,
+        tasks,
+    })
+}
+
+/// The two fields that mark a row as deleted. Rows deleted in one action
+/// share `deletion_id`, so undoing that action restores exactly those rows.
+pub(crate) fn deleted(now: &Now, deletion_id: &str) -> [(&'static str, Json); 2] {
+    [
+        ("deleted_at", json!(now.millis())),
+        ("deletion_id", json!(deletion_id)),
+    ]
+}
+
+/// The same two fields, cleared.
+pub(crate) fn restored() -> [(&'static str, Json); 2] {
+    [("deleted_at", Json::Null), ("deletion_id", Json::Null)]
+}
+
+fn count(rows: i64) -> u32 {
+    u32::try_from(rows).unwrap_or(u32::MAX)
 }
 
 /// Erases the content of everything deleted more than [`RETENTION_DAYS`] ago.
@@ -109,6 +172,22 @@ pub(crate) fn purge_expired(writer: &mut Writer<'_>, now: &Now) -> Result<u32> {
         ];
         writer.set("tasks", &id, &blank)?;
         forget_history(writer.tx(), "tasks", &id)?;
+        erased = erased.saturating_add(1);
+    }
+    for id in expired(writer.tx(), "events", cutoff)? {
+        let blank: [(&str, Json); 9] = [
+            ("title", json!("")),
+            ("notes", json!("")),
+            ("location", json!("")),
+            ("start_date", Json::Null),
+            ("end_date", Json::Null),
+            ("start_time", Json::Null),
+            ("end_time", Json::Null),
+            ("zone", Json::Null),
+            ("purged_at", purged.clone()),
+        ];
+        writer.set("events", &id, &blank)?;
+        forget_history(writer.tx(), "events", &id)?;
         erased = erased.saturating_add(1);
     }
     for id in expired(writer.tx(), "scopes", cutoff)? {
@@ -178,6 +257,7 @@ mod tests {
             scope_id: crate::ids::INBOX_SCOPE_ID.into(),
             due: None,
             start_date: None,
+            event_id: None,
         };
         db.write(|w| tasks::update(w, &id, &edit));
         db.write(|w| tasks::delete(w, &id, &created));

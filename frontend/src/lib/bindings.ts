@@ -36,21 +36,23 @@ export const commands = {
 	 * file with everything else instead of vanishing with the webview console.
 	 */
 	reportFrontendError: (message: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("report_frontend_error", { message }, options),
-	/** Live scopes, the Inbox first, with their open-task counts. */
+	/** Live scopes, the Inbox first, with their open-task and event counts. */
 	listScopes: (options?: InvokeOptions) => typedError<Scope[], CommandError>(__TAURI_INVOKE("list_scopes", undefined, options)),
 	/** Adds a scope at the end of the list. Returns its id. */
 	createScope: (name: string, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("create_scope", { name }, options)),
 	renameScope: (id: string, name: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("rename_scope", { id, name }, options)),
 	/** Moves a scope to sit just before `before`, or to the end when it is `null`. */
 	moveScope: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_scope", { id, before }, options)),
-	/** Deletes a scope and every task in it. Returns how many tasks went with it. */
-	deleteScope: (id: string, options?: InvokeOptions) => typedError<number, CommandError>(__TAURI_INVOKE("delete_scope", { id }, options)),
-	/** Brings back a deleted scope and the tasks deleted with it. */
+	/** Deletes a scope with every task and event in it. Returns how many went with it. */
+	deleteScope: (id: string, options?: InvokeOptions) => typedError<Removed, CommandError>(__TAURI_INVOKE("delete_scope", { id }, options)),
+	/** Brings back a deleted scope and the tasks and events deleted with it. */
 	restoreScope: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_scope", { id }, options)),
-	/** Switches a scope on or off in the upcoming list. */
+	/** Switches a scope on or off in the upcoming list and the calendar. */
 	setScopeVisible: (id: string, visible: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_scope_visible", { id, visible }, options)),
-	/** Overdue tasks, then today and the next seven days. */
+	/** Overdue tasks, then today and the next seven days with their tasks and events. */
 	upcoming: (options?: InvokeOptions) => typedError<Upcoming, CommandError>(__TAURI_INVOKE("upcoming", undefined, options)),
+	/** The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and events. */
+	calendar: (from: string, to: string, options?: InvokeOptions) => typedError<Calendar, CommandError>(__TAURI_INVOKE("calendar", { from, to }, options)),
 	/** The tasks of one scope in manual order, open ones first. */
 	scopeTasks: (scopeId: string, includeCompleted: boolean, options?: InvokeOptions) => typedError<Task[], CommandError>(__TAURI_INVOKE("scope_tasks", { scopeId, includeCompleted }, options)),
 	createTask: (task: NewTask, options?: InvokeOptions) => typedError<Task, CommandError>(__TAURI_INVOKE("create_task", { task }, options)),
@@ -67,11 +69,29 @@ export const commands = {
 	/** Moves a task to the Trash. */
 	deleteTask: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("delete_task", { id }, options)),
 	restoreTask: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_task", { id }, options)),
-	/** Deleted scopes and tasks that can still be restored. */
+	/** Every event, the latest start first. */
+	listEvents: (options?: InvokeOptions) => typedError<Event[], CommandError>(__TAURI_INVOKE("list_events", undefined, options)),
+	/** The tasks linked to an event, open ones first. */
+	eventTasks: (eventId: string, options?: InvokeOptions) => typedError<Task[], CommandError>(__TAURI_INVOKE("event_tasks", { eventId }, options)),
+	createEvent: (event: NewEvent, options?: InvokeOptions) => typedError<Event, CommandError>(__TAURI_INVOKE("create_event", { event }, options)),
+	/** Saves the event editor's form. Only fields that changed are written. */
+	updateEvent: (id: string, edit: EventEdit, options?: InvokeOptions) => typedError<Event, CommandError>(__TAURI_INVOKE("update_event", { id, edit }, options)),
+	/** Sets a conference's status: attending, submitted, speaking or rejected. */
+	setConferenceStatus: (id: string, status: ConferenceStatus, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_conference_status", { id, status }, options)),
+	/**
+	 * Moves an event and the tasks linked to it to the Trash. Returns how many
+	 * tasks went with it.
+	 */
+	deleteEvent: (id: string, options?: InvokeOptions) => typedError<number, CommandError>(__TAURI_INVOKE("delete_event", { id }, options)),
+	/** Brings back a deleted event and the tasks deleted with it. */
+	restoreEvent: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_event", { id }, options)),
+	/** Deleted scopes, events and tasks that can still be restored. */
 	trash: (options?: InvokeOptions) => typedError<Trash, CommandError>(__TAURI_INVOKE("trash", undefined, options)),
 	getSettings: (options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("get_settings", undefined, options)),
 	setTheme: (theme: Theme, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_theme", { theme }, options)),
-	/** Sets the time zone offered for a task's time, or clears it with `null`. */
+	/** Sets the day the calendar's weeks begin on. */
+	setWeekStart: (weekStart: WeekStart, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_week_start", { weekStart }, options)),
+	/** Sets the time zone offered for a task's or event's time, or clears it with `null`. */
 	setDefaultZone: (zone: string | null, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_default_zone", { zone }, options)),
 };
 
@@ -112,16 +132,36 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  A run of days for the calendar. */
+export type Calendar = {
+	/**  `YYYY-MM-DD` in the user's time zone. */
+	today: string,
+	/**  Every day asked for, in order. */
+	days: Day[],
+};
+
 /**  A stable code the UI can branch on, plus a message it can show as is. */
 export type CommandError = {
 	code: ErrorCode,
 	message: string,
 };
 
+/**  How the user stands with a conference. Changed only by the user. */
+export type ConferenceStatus = 
+/**  Going, with no talk proposal in. */
+"attending" | 
+/**  A talk proposal has been sent to the call for papers. */
+"submitted" | 
+/**  The proposal was accepted. */
+"speaking" | 
+/**  The proposal was turned down. */
+"rejected";
+
 export type Day = {
 	/**  `YYYY-MM-DD`. */
 	date: string,
-	tasks: Task[],
+	/**  In display order. */
+	entries: Entry[],
 };
 
 /**  When a task is due, as entered. */
@@ -137,6 +177,21 @@ export type Due = {
 	zone?: string | null,
 };
 
+/**  One line of a day. */
+export type Entry = 
+/**  A task due that day. */
+{ kind: "task"; task: Task } | 
+/**  An event on one of the days it covers. */
+{ kind: "event"; event: Event; 
+/**  Which of the event's days this is, from 1. */
+day: number; 
+/**  How many days the event covers. */
+days: number; 
+/**  `HH:MM` if the event starts on this day at a set time. */
+starts?: string | null; 
+/**  `HH:MM` if the event ends on this day at a set time. */
+ends?: string | null };
+
 export type ErrorCode = "locked" | "alreadySetUp" | "invalidRecoveryCode" | 
 /**  A valid recovery code or key, but for a different database. */
 "wrongKey" | "wrongPassphrase" | "passphraseRequired" | "passphraseTooShort" | "keychain" | "databaseTooNew" | 
@@ -147,12 +202,70 @@ export type ErrorCode = "locked" | "alreadySetUp" | "invalidRecoveryCode" |
 /**  The app could not start; the message says why. */
 "startup" | "internal";
 
+export type Event = {
+	id: string,
+	scopeId: string,
+	title: string,
+	/**  Plain text. */
+	notes: string,
+	location: string,
+	/**  When it happens, as it was entered. */
+	when: When,
+	/**  When it happens in the user's current time zone. */
+	local: LocalWhen,
+	conference: boolean,
+	/**  Only meaningful for a conference. */
+	conferenceStatus: ConferenceStatus,
+	/**  Tasks linked to the event, open or completed. They are deleted with it. */
+	taskCount: number,
+	/**  The event is over. */
+	past: boolean,
+};
+
+/**
+ *  Everything the event editor can change. The whole form is sent; only the
+ *  fields that differ from what is stored are written.
+ */
+export type EventEdit = {
+	title: string,
+	notes: string,
+	location: string,
+	scopeId: string,
+	when: When,
+	conference: boolean,
+	conferenceStatus: ConferenceStatus,
+};
+
 /**  A due date converted to the user's current time zone. */
 export type LocalDue = {
 	/**  `YYYY-MM-DD`. */
 	date: string,
 	/**  `HH:MM`, 24-hour. */
 	time?: string | null,
+};
+
+/**  An event's dates and times converted to the user's current time zone. */
+export type LocalWhen = {
+	/**  `YYYY-MM-DD`. */
+	startDate: string,
+	/**  `YYYY-MM-DD`. The last day the event is shown on. */
+	endDate: string,
+	/**  `HH:MM`, 24-hour. */
+	startTime?: string | null,
+	/**  `HH:MM`, 24-hour. */
+	endTime?: string | null,
+};
+
+/**  What is needed to add an event. */
+export type NewEvent = {
+	title: string,
+	/**  Defaults to the Inbox. */
+	scopeId?: string | null,
+	when: When,
+	location?: string | null,
+	/**  Plain text. */
+	notes?: string | null,
+	conference: boolean,
 };
 
 /**  What is needed to add a task. */
@@ -165,6 +278,14 @@ export type NewTask = {
 	startDate?: string | null,
 	/**  Plain text. */
 	notes?: string | null,
+	/**  The event this task belongs to. */
+	eventId?: string | null,
+};
+
+/**  What a deleted scope took with it. */
+export type Removed = {
+	tasks: number,
+	events: number,
 };
 
 export type Scope = {
@@ -176,12 +297,15 @@ export type Scope = {
 	visible: boolean,
 	/**  Tasks in the scope that are neither completed nor deleted. */
 	openTasks: number,
+	/**  Events in the scope that are not deleted. */
+	events: number,
 };
 
 export type Settings = {
 	theme: Theme,
+	weekStart: WeekStart,
 	/**
-	 *  IANA zone name offered for a task's time when one is first set.
+	 *  IANA zone name offered for a task's or event's time when one is first set.
 	 *  `None` leaves the zone empty, so the time follows the user.
 	 */
 	defaultZone?: string | null,
@@ -215,6 +339,9 @@ export type Task = {
 	overdue: boolean,
 	/**  Open and not yet at its start date. */
 	deferred: boolean,
+	/**  The event this task belongs to, if any. */
+	eventId?: string | null,
+	eventTitle?: string | null,
 };
 
 /**
@@ -227,6 +354,7 @@ export type TaskEdit = {
 	scopeId: string,
 	due?: Due | null,
 	startDate?: string | null,
+	eventId?: string | null,
 };
 
 export type Theme = 
@@ -236,10 +364,23 @@ export type Theme =
 export type Trash = {
 	scopes: TrashedScope[],
 	/**
-	 *  Tasks deleted on their own. Tasks deleted with their scope are counted
-	 *  on the scope and come back with it.
+	 *  Events deleted on their own. Events deleted with their scope are
+	 *  counted on the scope and come back with it.
+	 */
+	events: TrashedEvent[],
+	/**
+	 *  Tasks deleted on their own. Tasks deleted with their scope or event
+	 *  are counted there and come back with it.
 	 */
 	tasks: TrashedTask[],
+};
+
+export type TrashedEvent = {
+	id: string,
+	title: string,
+	/**  Tasks that were deleted with the event. */
+	taskCount: number,
+	daysLeft: number,
 };
 
 export type TrashedScope = {
@@ -247,6 +388,8 @@ export type TrashedScope = {
 	name: string,
 	/**  Tasks that were deleted with the scope. */
 	taskCount: number,
+	/**  Events that were deleted with the scope. */
+	eventCount: number,
 	/**  Whole days until the content is erased. */
 	daysLeft: number,
 };
@@ -264,9 +407,30 @@ export type Unlock = "passphrase" | "recoveryCode";
 export type Upcoming = {
 	/**  `YYYY-MM-DD` in the user's time zone. */
 	today: string,
+	/**  Open tasks due before today. */
 	overdue: Task[],
-	/**  Today first. Days with nothing due are included, empty. */
+	/**  Today first. Days with nothing on them are included, empty. */
 	days: Day[],
+};
+
+/**  The day the calendar's weeks begin on. */
+export type WeekStart = "monday" | "sunday" | "saturday";
+
+/**  When an event happens, as entered. */
+export type When = {
+	/**  `YYYY-MM-DD`. */
+	startDate: string,
+	/**  `YYYY-MM-DD`. The last day; the same as `start_date` for a one-day event. */
+	endDate: string,
+	/**  `HH:MM`, 24-hour. Without times the event lasts all day. */
+	startTime?: string | null,
+	/**  `HH:MM`, 24-hour. Set exactly when `start_time` is. */
+	endTime?: string | null,
+	/**
+	 *  IANA zone name the times are pinned to. Without one, the times mean
+	 *  those times wherever the user happens to be.
+	 */
+	zone?: string | null,
 };
 
 /* Tauri Specta runtime */

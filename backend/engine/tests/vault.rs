@@ -7,7 +7,7 @@ use std::sync::Arc;
 use engine::ids::INBOX_SCOPE_ID;
 use engine::keyfile::KdfParams;
 use engine::keystore::{KeyStore, MemoryKeyStore};
-use engine::settings::Theme;
+use engine::settings::{Theme, WeekStart};
 use engine::{Error, Status, Unlock, Vault, db};
 use serde_json::json;
 
@@ -280,6 +280,26 @@ fn the_default_time_zone_is_checked_saved_and_can_be_cleared() {
     assert_eq!(
         vault.set_default_zone(None).expect("clear").default_zone,
         None
+    );
+}
+
+#[test]
+fn the_week_starts_on_monday_until_changed() {
+    let machine = Machine::with_keychain();
+    let mut vault = machine.launch();
+    vault.create(None).expect("create");
+    assert_eq!(
+        vault.settings().expect("settings").week_start,
+        WeekStart::Monday
+    );
+
+    let saved = vault.set_week_start(WeekStart::Sunday).expect("set");
+    assert_eq!(saved.week_start, WeekStart::Sunday);
+    drop(vault);
+
+    assert_eq!(
+        machine.launch().settings().expect("settings").week_start,
+        WeekStart::Sunday
     );
 }
 

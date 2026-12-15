@@ -3,6 +3,9 @@
 //! Reads return [`Task`], which carries both what was entered and what the
 //! user should see right now (the due date in their zone, whether it is
 //! overdue). Writes go through [`Writer`] one changed field at a time.
+//!
+//! A task can be linked to one event. It stays an ordinary task; the link
+//! only means it is listed with the event and deleted along with it.
 
 use jiff::civil::{Date, Time};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -14,19 +17,20 @@ use crate::dates::{self, Due, LocalDue, Now};
 use crate::error::{Error, Result};
 use crate::ids::{INBOX_SCOPE_ID, new_id};
 use crate::order::{self, Placed};
-use crate::scopes;
+use crate::{events, scopes, text, trash};
 
 const TABLE: &str = "tasks";
 const MAX_TITLE_CHARS: usize = 500;
 const MAX_NOTES_CHARS: usize = 100_000;
-/// The upcoming list covers today and this many days after it.
-const DAYS_AHEAD: i32 = 7;
-
 const COLUMNS: &str = "t.id, t.scope_id, t.title, t.notes, t.due_date, t.due_time, t.due_zone,
      t.start_date, t.completed_at, t.position,
      CASE WHEN t.scope_id = '00000000-0000-7000-8000-000000000001' THEN -1
-          ELSE coalesce(s.position, 0) END";
-const FROM: &str = "FROM tasks t LEFT JOIN scopes s ON s.id = t.scope_id";
+          ELSE coalesce(s.position, 0) END,
+     t.event_id, e.title";
+// A link to an event that has been deleted reads as no link.
+const FROM: &str = "FROM tasks t
+     LEFT JOIN scopes s ON s.id = t.scope_id
+     LEFT JOIN events e ON e.id = t.event_id AND e.deleted_at IS NULL";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -48,6 +52,9 @@ pub struct Task {
     pub overdue: bool,
     /// Open and not yet at its start date.
     pub deferred: bool,
+    /// The event this task belongs to, if any.
+    pub event_id: Option<String>,
+    pub event_title: Option<String>,
 }
 
 /// What is needed to add a task.
@@ -63,6 +70,8 @@ pub struct NewTask {
     pub start_date: Option<String>,
     /// Plain text.
     pub notes: Option<String>,
+    /// The event this task belongs to.
+    pub event_id: Option<String>,
 }
 
 /// Everything the task editor can change. The whole form is sent; only the
@@ -76,27 +85,7 @@ pub struct TaskEdit {
     pub scope_id: String,
     pub due: Option<Due>,
     pub start_date: Option<String>,
-}
-
-/// The rolling list: what is overdue, then today and the days after it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct Upcoming {
-    /// `YYYY-MM-DD` in the user's time zone.
-    pub today: String,
-    pub overdue: Vec<Task>,
-    /// Today first. Days with nothing due are included, empty.
-    pub days: Vec<Day>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct Day {
-    /// `YYYY-MM-DD`.
-    pub date: String,
-    pub tasks: Vec<Task>,
+    pub event_id: Option<String>,
 }
 
 /// A task as stored, plus what is needed to sort it.
@@ -111,14 +100,20 @@ struct Stored {
     position: i64,
     /// The Inbox sorts first, then scopes in their manual order.
     scope_rank: i64,
+    /// As stored, whether or not that event still exists.
+    event_id: Option<String>,
+    /// Set only while the linked event exists.
+    event_title: Option<String>,
 }
 
 /// A stored task resolved against the current moment.
-struct Seen {
-    task: Task,
-    local: Option<(Date, Option<Time>)>,
-    scope_rank: i64,
-    position: i64,
+pub(crate) struct Seen {
+    pub(crate) task: Task,
+    /// The due date and time in the user's zone.
+    pub(crate) local: Option<(Date, Option<Time>)>,
+    /// The Inbox sorts first, then scopes in their manual order.
+    pub(crate) scope_rank: i64,
+    pub(crate) position: i64,
 }
 
 // ---------------------------------------------------------------- reading
@@ -148,69 +143,63 @@ pub fn in_scope(
     Ok(tasks)
 }
 
-/// Open, dated tasks from the scopes that are switched on, grouped into
-/// overdue and the coming days. Tasks before their start date are left out.
-pub fn upcoming(conn: &Connection, hidden_scopes: &[String], now: &Now) -> Result<Upcoming> {
+/// The tasks linked to an event: open ones first, each group by due date
+/// (undated last) and then in the order they were added.
+pub fn for_event(conn: &Connection, event_id: &str, now: &Now) -> Result<Vec<Task>> {
     let sql = format!(
         "SELECT {COLUMNS} {FROM}
-          WHERE t.deleted_at IS NULL AND t.completed_at IS NULL AND t.due_date IS NOT NULL"
+          WHERE t.event_id = ?1 AND t.deleted_at IS NULL
+          ORDER BY t.completed_at IS NOT NULL, t.due_date IS NULL, t.due_date, t.due_time, t.id"
     );
     let mut statement = conn.prepare(&sql)?;
-    let mut seen: Vec<Seen> = statement
-        .query_map([], stored)?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|task| !hidden_scopes.contains(&task.scope_id))
-        .map(|task| see(task, now))
-        .filter(|seen| !seen.task.deferred)
-        .collect();
-    seen.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
-
-    let today = now.today();
-    let mut overdue = Vec::new();
-    let mut days: Vec<(Date, Vec<Task>)> = (0..=DAYS_AHEAD)
-        .map(|offset| (dates::add_days(today, offset), Vec::new()))
-        .collect();
-    for item in seen {
-        let Some((date, _)) = item.local else {
-            continue;
-        };
-        if date < today {
-            overdue.push(item.task);
-        } else if let Some((_, tasks)) = days.iter_mut().find(|(day, _)| *day == date) {
-            tasks.push(item.task);
-        }
-    }
-
-    Ok(Upcoming {
-        today: today.to_string(),
-        overdue,
-        days: days
-            .into_iter()
-            .map(|(date, tasks)| Day {
-                date: date.to_string(),
-                tasks,
-            })
-            .collect(),
-    })
+    let tasks = statement
+        .query_map(params![event_id], stored)?
+        .map(|row| row.map(|task| see(task, now).task))
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(tasks)
 }
 
-/// Order inside the list: by day, then tasks with a time in time order, then
-/// tasks without one grouped by scope in their manual order.
-fn sort_key(seen: &Seen) -> (Option<Date>, bool, Option<Time>, i64, i64, &str) {
-    let (date, time) = match seen.local {
-        Some((date, time)) => (Some(date), time),
-        None => (None, None),
-    };
-    let scope_rank = if time.is_some() { 0 } else { seen.scope_rank };
-    (
-        date,
-        time.is_none(),
-        time,
-        scope_rank,
-        seen.position,
-        &seen.task.id,
+/// Every live task with a due date, resolved for the user's zone, in no
+/// particular order. Completed tasks are left out unless asked for.
+pub(crate) fn dated(conn: &Connection, include_completed: bool, now: &Now) -> Result<Vec<Seen>> {
+    let sql = format!(
+        "SELECT {COLUMNS} {FROM}
+          WHERE t.deleted_at IS NULL AND t.due_date IS NOT NULL
+            AND (?1 OR t.completed_at IS NULL)"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let seen = statement
+        .query_map(params![include_completed], stored)?
+        .map(|row| row.map(|task| see(task, now)))
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(seen)
+}
+
+/// The ids of the live tasks linked to an event.
+pub(crate) fn linked_ids(conn: &Connection, event_id: &str) -> Result<Vec<String>> {
+    ids(
+        conn,
+        "SELECT id FROM tasks WHERE event_id = ?1 AND deleted_at IS NULL",
+        event_id,
     )
+}
+
+/// The ids of the tasks that were deleted in the action `deletion_id`.
+pub(crate) fn deleted_together(conn: &Connection, deletion_id: &str) -> Result<Vec<String>> {
+    ids(
+        conn,
+        "SELECT id FROM tasks
+          WHERE deletion_id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
+        deletion_id,
+    )
+}
+
+fn ids(conn: &Connection, sql: &str, parameter: &str) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(sql)?;
+    let rows = statement
+        .query_map([parameter], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 fn see(stored: Stored, now: &Now) -> Seen {
@@ -251,6 +240,8 @@ fn see(stored: Stored, now: &Now) -> Seen {
             completed: stored.completed,
             overdue,
             deferred,
+            event_id: stored.event_id.filter(|_| stored.event_title.is_some()),
+            event_title: stored.event_title,
         },
         local,
         scope_rank: stored.scope_rank,
@@ -285,6 +276,8 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
         completed: completed_at.is_some(),
         position: row.get(9)?,
         scope_rank: row.get(10)?,
+        event_id: row.get(11)?,
+        event_title: row.get(12)?,
     })
 }
 
@@ -303,6 +296,9 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Resul
     }
     let notes = new.notes.as_deref().unwrap_or_default();
     check_notes(notes)?;
+    if let Some(event_id) = &new.event_id {
+        events::require_live(writer.tx(), event_id)?;
+    }
 
     let id = new_id();
     let mut fields = vec![
@@ -318,6 +314,9 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Resul
     }
     if !notes.is_empty() {
         fields.push(("notes", json!(notes)));
+    }
+    if let Some(event_id) = &new.event_id {
+        fields.push(("event_id", json!(event_id)));
     }
     writer.set(TABLE, &id, &fields)?;
     Ok(id)
@@ -361,6 +360,14 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &TaskEdit) -> Resu
     }
     if edit.start_date != current.start_date {
         fields.push(("start_date", json!(edit.start_date)));
+    }
+    // Compared with what is stored, so saving also clears a link to an event
+    // that no longer exists.
+    if edit.event_id != current.event_id {
+        if let Some(event_id) = &edit.event_id {
+            events::require_live(writer.tx(), event_id)?;
+        }
+        fields.push(("event_id", json!(edit.event_id)));
     }
     writer.set(TABLE, id, &fields)
 }
@@ -406,28 +413,27 @@ pub(crate) fn move_before(writer: &mut Writer<'_>, id: &str, before: Option<&str
 
 pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<()> {
     load(writer.tx(), id)?;
-    writer.set(
-        TABLE,
-        id,
-        &[
-            ("deleted_at", json!(now.millis())),
-            ("deletion_id", json!(new_id())),
-        ],
-    )
+    writer.set(TABLE, id, &trash::deleted(now, &new_id()))
 }
 
-/// Undoes [`delete`]. A task whose scope has since been deleted returns to the Inbox.
+/// Undoes [`delete`]. A task whose scope has since been deleted returns to
+/// the Inbox, and one whose event has been deleted comes back without it.
 pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
-    let scope_id: String = writer
+    let (scope_id, event_id): (String, Option<String>) = writer
         .tx()
         .query_row(
-            "SELECT scope_id FROM tasks
+            "SELECT scope_id, event_id FROM tasks
               WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
             params![id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
         .ok_or(Error::NotFound("task"))?;
+    if let Some(event_id) = event_id
+        && !events::is_live(writer.tx(), &event_id)?
+    {
+        writer.set(TABLE, id, &[("event_id", Json::Null)])?;
+    }
     let scope_id = if scopes::is_live(writer.tx(), &scope_id)? {
         scope_id
     } else {
@@ -478,23 +484,11 @@ fn placed(conn: &Connection, scope_id: &str) -> Result<Vec<Placed>> {
 }
 
 fn check_notes(notes: &str) -> Result<()> {
-    if notes.chars().count() > MAX_NOTES_CHARS {
-        return Err(Error::Invalid("the notes are too long".into()));
-    }
-    Ok(())
+    text::limit(notes, MAX_NOTES_CHARS, "the notes are too long")
 }
 
 fn clean_title(title: &str) -> Result<String> {
-    let title = title.trim();
-    if title.is_empty() {
-        return Err(Error::Invalid("a task needs a title".into()));
-    }
-    if title.chars().count() > MAX_TITLE_CHARS {
-        return Err(Error::Invalid(format!(
-            "a task title can be at most {MAX_TITLE_CHARS} characters"
-        )));
-    }
-    Ok(title.to_string())
+    text::required(title, "a task", "title", MAX_TITLE_CHARS)
 }
 
 #[cfg(test)]
@@ -534,6 +528,7 @@ mod tests {
             scope_id: current.scope_id.clone(),
             due: current.due.clone(),
             start_date: current.start_date.clone(),
+            event_id: current.event_id.clone(),
         };
         db.write(|w| update(w, &id, &unchanged));
         assert_eq!(db.changed_columns(&id).len(), created, "nothing changed");

@@ -2,14 +2,14 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value as Json, json};
+use serde_json::json;
 
 use crate::changes::Writer;
 use crate::dates::Now;
 use crate::error::{Error, Result};
 use crate::ids::{INBOX_SCOPE_ID, new_id};
 use crate::order::{self, Placed};
-use crate::settings;
+use crate::{events, settings, trash};
 
 const TABLE: &str = "scopes";
 const MAX_NAME_CHARS: usize = 80;
@@ -26,6 +26,17 @@ pub struct Scope {
     pub visible: bool,
     /// Tasks in the scope that are neither completed nor deleted.
     pub open_tasks: u32,
+    /// Events in the scope that are not deleted.
+    pub events: u32,
+}
+
+/// What a deleted scope took with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct Removed {
+    pub tasks: u32,
+    pub events: u32,
 }
 
 /// Live scopes: the Inbox first, then in manual order.
@@ -34,7 +45,9 @@ pub fn list(conn: &Connection) -> Result<Vec<Scope>> {
     let mut statement = conn.prepare(
         "SELECT s.id, s.name,
                 (SELECT count(*) FROM tasks t
-                  WHERE t.scope_id = s.id AND t.deleted_at IS NULL AND t.completed_at IS NULL)
+                  WHERE t.scope_id = s.id AND t.deleted_at IS NULL AND t.completed_at IS NULL),
+                (SELECT count(*) FROM events e
+                  WHERE e.scope_id = s.id AND e.deleted_at IS NULL)
            FROM scopes s
           WHERE s.deleted_at IS NULL
           ORDER BY s.id = ?1 DESC, s.position, s.created_at, s.id",
@@ -43,10 +56,12 @@ pub fn list(conn: &Connection) -> Result<Vec<Scope>> {
         .query_map([INBOX_SCOPE_ID], |row| {
             let id: String = row.get(0)?;
             let open_tasks: i64 = row.get(2)?;
+            let events: i64 = row.get(3)?;
             Ok(Scope {
                 is_inbox: id == INBOX_SCOPE_ID,
                 visible: !hidden.contains(&id),
                 open_tasks: u32::try_from(open_tasks).unwrap_or(u32::MAX),
+                events: u32::try_from(events).unwrap_or(u32::MAX),
                 name: row.get(1)?,
                 id,
             })
@@ -88,18 +103,25 @@ pub(crate) fn move_before(writer: &mut Writer<'_>, id: &str, before: Option<&str
     order::move_before(writer, TABLE, rows, id, before)
 }
 
-/// Deletes a scope together with every task in it. Returns how many tasks went with it.
-pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<u32> {
+/// Deletes a scope together with every task and event in it, and the tasks
+/// linked to those events wherever they are. Returns how many went with it.
+pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<Removed> {
     require_live(writer.tx(), id)?;
     if id == INBOX_SCOPE_ID {
         return Err(Error::Invalid("the Inbox can't be deleted".into()));
     }
-    let deletion_id = new_id();
-    let deleted: [(&str, Json); 2] = [
-        ("deleted_at", json!(now.millis())),
-        ("deletion_id", json!(deletion_id)),
-    ];
+    let deleted = trash::deleted(now, &new_id());
 
+    let event_ids = ids(
+        writer.tx(),
+        "SELECT id FROM events WHERE scope_id = ?1 AND deleted_at IS NULL",
+        id,
+    )?;
+    let mut tasks = 0_u32;
+    for event_id in &event_ids {
+        let linked = events::delete_with_tasks(writer, event_id, &deleted)?;
+        tasks = tasks.saturating_add(linked);
+    }
     let task_ids = ids(
         writer.tx(),
         "SELECT id FROM tasks WHERE scope_id = ?1 AND deleted_at IS NULL",
@@ -109,10 +131,15 @@ pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<u32
         writer.set("tasks", task_id, &deleted)?;
     }
     writer.set(TABLE, id, &deleted)?;
-    Ok(u32::try_from(task_ids.len()).unwrap_or(u32::MAX))
+
+    let count = |rows: usize| u32::try_from(rows).unwrap_or(u32::MAX);
+    Ok(Removed {
+        tasks: tasks.saturating_add(count(task_ids.len())),
+        events: count(event_ids.len()),
+    })
 }
 
-/// Undoes [`delete`]: brings back the scope and the tasks that were deleted with it.
+/// Undoes [`delete`]: brings back the scope and what was deleted with it.
 pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     let deletion_id: Option<String> = writer
         .tx()
@@ -124,20 +151,24 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
         )
         .optional()?
         .ok_or(Error::NotFound("scope"))?;
-    let restored: [(&str, Json); 2] = [("deleted_at", Json::Null), ("deletion_id", Json::Null)];
+    let restored = trash::restored();
 
     let position = movable(writer.tx())?.len();
     writer.set(TABLE, id, &restored)?;
     writer.set(TABLE, id, &[("position", json!(position))])?;
 
     if let Some(deletion_id) = deletion_id {
-        let task_ids = ids(
-            writer.tx(),
-            "SELECT id FROM tasks WHERE deletion_id = ?1 AND deleted_at IS NOT NULL",
-            &deletion_id,
-        )?;
-        for task_id in &task_ids {
-            writer.set("tasks", task_id, &restored)?;
+        for table in ["events", "tasks"] {
+            let row_ids = ids(
+                writer.tx(),
+                &format!(
+                    "SELECT id FROM {table} WHERE deletion_id = ?1 AND deleted_at IS NOT NULL"
+                ),
+                &deletion_id,
+            )?;
+            for row_id in &row_ids {
+                writer.set(table, row_id, &restored)?;
+            }
         }
     }
     Ok(())

@@ -6,11 +6,13 @@ import {
   commands,
   type CommandError,
   type ErrorCode,
+  type Event,
   type Scope,
   type Settings,
   type Status,
   type Task,
   type Theme,
+  type WeekStart,
 } from "./bindings.ts";
 
 /** A failed command, carrying the stable code from Rust. */
@@ -75,9 +77,17 @@ export type Toast = {
   undo?: () => Promise<unknown>;
 };
 
+/** The places a message can be shown: the page, or inside one of the two editor dialogs. */
+export type ToastLayer = "page" | "event" | "task";
+
 /** What the task dialog is doing: changing a task, or adding one that starts from these values. */
 export type TaskEditorState =
-  { mode: "edit"; task: Task } | { mode: "new"; scopeId: string | null; date: string | null };
+  | { mode: "edit"; task: Task }
+  | { mode: "new"; scopeId: string | null; date: string | null; eventId?: string };
+
+/** What the event dialog is doing: changing an event, or adding one that starts on `date`. */
+export type EventEditorState =
+  { mode: "edit"; event: Event } | { mode: "new"; date: string | null };
 
 class App {
   /** `null` until the first status arrives. */
@@ -85,7 +95,7 @@ class App {
   /** Set when the app cannot run at all; shown instead of everything else. */
   fatal = $state<string | null>(null);
   scopes = $state<Scope[]>([]);
-  settings = $state<Settings>({ theme: "system", defaultZone: null });
+  settings = $state<Settings>({ theme: "system", weekStart: "monday", defaultZone: null });
   /** Held only while the user has not yet confirmed saving it. */
   recoveryCode = $state<string | null>(null);
   /** Goes up after every change to the data; views reload when it does. */
@@ -93,6 +103,19 @@ class App {
   toast = $state<Toast | null>(null);
   /** Set while the task dialog is open. */
   taskEditor = $state<TaskEditorState | null>(null);
+  /** Set while the event dialog is open. */
+  eventEditor = $state<EventEditorState | null>(null);
+
+  /**
+   * Where a message has to appear to be seen and clicked: an open dialog
+   * blocks everything outside itself, so the message goes inside the topmost
+   * one. The task dialog can open on top of the event dialog.
+   */
+  get toastLayer(): ToastLayer {
+    if (this.taskEditor) return "task";
+    if (this.eventEditor) return "event";
+    return "page";
+  }
 
   async load() {
     if (!("__TAURI_INTERNALS__" in window)) {
@@ -134,7 +157,11 @@ class App {
     applyTheme(this.settings.theme);
   }
 
-  /** Sets the zone offered for a task's time, or clears it with null. */
+  async setWeekStart(weekStart: WeekStart) {
+    this.settings = await call(commands.setWeekStart(weekStart));
+  }
+
+  /** Sets the zone offered for a task's or event's time, or clears it with null. */
   async setDefaultZone(zone: string | null) {
     this.settings = await call(commands.setDefaultZone(zone));
   }

@@ -4,10 +4,12 @@
 //! behind the desktop shell today and a mobile shell later. A shell provides a
 //! [`keystore::KeyStore`] and a data directory, and drives a [`vault::Vault`].
 
+pub mod agenda;
 pub mod changes;
 pub mod dates;
 pub mod db;
 pub mod error;
+pub mod events;
 pub mod hlc;
 pub mod ids;
 pub mod keyfile;
@@ -21,6 +23,7 @@ pub mod settings;
 pub mod tasks;
 #[cfg(test)]
 mod testing;
+mod text;
 pub mod trash;
 pub mod vault;
 

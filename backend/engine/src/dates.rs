@@ -128,6 +128,11 @@ pub(crate) fn add_days(date: Date, days: i32) -> Date {
     date.checked_add(days.days()).unwrap_or(date)
 }
 
+/// Whole days from `from` to `to`; negative when `to` is the earlier one.
+pub(crate) fn days_between(from: Date, to: Date) -> i32 {
+    from.until(to).map_or(0, |span| span.get_days())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +225,14 @@ mod tests {
     fn adding_days_crosses_month_and_year_ends() {
         let date = parse_date("2026-12-30").expect("date");
         assert_eq!(add_days(date, 3).to_string(), "2027-01-02");
+    }
+
+    #[test]
+    fn days_between_counts_across_months_in_both_directions() {
+        let from = parse_date("2026-12-30").expect("date");
+        let to = parse_date("2027-02-02").expect("date");
+        assert_eq!(days_between(from, to), 34);
+        assert_eq!(days_between(to, from), -34);
+        assert_eq!(days_between(from, from), 0);
     }
 }

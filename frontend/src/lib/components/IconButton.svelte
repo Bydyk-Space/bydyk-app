@@ -1,12 +1,14 @@
 <script lang="ts">
   // A small round button showing only an icon. `label` says what it does,
   // for screen readers and the tooltip.
-  type Icon = "plus" | "pencil" | "gear";
+  type Icon = "plus" | "pencil" | "gear" | "left" | "right";
 
   let { icon, label, onclick }: { icon: Icon; label: string; onclick: () => void } = $props();
 
   const paths: Record<Icon, string> = {
     plus: "M8 3v10M3 8h10",
+    left: "M10 3L5 8l5 5",
+    right: "M6 3l5 5-5 5",
     pencil: "M11.2 2.6l2.2 2.2L5.6 12.6 2.8 13.2l.6-2.8zM9.8 4l2.2 2.2",
     // A ring with a hub and eight teeth.
     gear:

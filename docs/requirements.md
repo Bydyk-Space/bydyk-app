@@ -1,6 +1,6 @@
 # Daybook requirements
 
-Status: agreed baseline, 14 December 2026. Items under "Open questions" are not yet decided.
+Status: agreed baseline, 14 December 2026; events revised 15 December 2026 (no repeating events). Items under "Open questions" are not yet decided.
 
 Daybook is a local-first desktop app for task management and calendar planning. Tasks are the centre of the app; the calendar and external calendars feed into one unified list of what is coming up.
 
@@ -50,33 +50,34 @@ Daybook has three kinds of things the user creates: scopes, tasks and events. Th
 | Order              | Manual position within its scope, stored as numbered positions (0, 1, 2, ...).                                                                                      |
 | Linked event       | Optional; at most one. See "Links".                                                                                                                                 |
 
-A default time zone can be set in Settings. When a task is first given a time, its zone starts as that default; it can be changed or cleared on each task. With no default, the zone starts empty and the time follows the user. The setting is kept per device.
+A default time zone can be set in Settings. When a task or an event is first given a time, its zone starts as that default; it can be changed or cleared each time. With no default, the zone starts empty and the time follows the user. The setting is kept per device.
 
 Not in the first release: subtasks, tags, recurring tasks, priority.
 
 ### Events
 
-- Daybook has its own events: title, scope, start and end (or all-day), time zone, location, notes.
-- Events can repeat. A repeating event supports exceptions: editing or deleting one occurrence without changing the rest.
-- An event can be marked as a conference. Only conference events show a submission status:
-  `to submit`, `submitted`, `accepted`, `rejected`.
-- The status is a manual control on the event. Nothing sets it automatically, and it is not connected to any task.
+- Daybook has its own events: title, scope, when, location, notes (plain text).
+- An event is either all-day, covering one or more whole days, or timed, running from a start date and time to an end date and time. Timed events can be pinned to a time zone the same way a task's due time can; they are stored as entered and shown in local time.
+- An event that ends at midnight is not shown on the day that starts then.
+- Events do not repeat. (Decided 15 December 2026; repeating events were in the earlier baseline.)
+- An event can be marked as a conference. Only conference events show a status: `attending` (the starting value), `CFP submitted`, `speaking` (the proposal was accepted), `CFP rejected`.
+- The status is a manual control on the event, in its editor and on its row in the unified list. Nothing sets it automatically, and it is not connected to any task.
 
 ### Links between tasks and events
 
 - One event can have many linked tasks. A task links to at most one event.
-- On a repeating event, a task attaches to one occurrence, not the series.
-- Linked tasks are ordinary tasks. None of them has a special role.
+- Linked tasks are ordinary tasks. None of them has a special role, and a linked task can be in a different scope from its event.
+- The link is set from either side: "Add task" in the event's editor, or the Event field in the task's editor.
 
 ### Deletion and undo
 
-- Deleting an event deletes its linked tasks, after a confirmation dialog that states how many tasks will be removed. Deleting one occurrence removes that occurrence's tasks; deleting a series removes the tasks of all its occurrences.
-- Deleting a scope works the same way: its tasks go with it, after a confirmation that states how many.
+- Deleting an event deletes its linked tasks, open and completed, after a confirmation dialog that states how many tasks will be removed. An event with no tasks is deleted without asking, like a task.
+- Deleting a scope works the same way: its tasks and events go with it, along with the tasks linked to those events, after a confirmation that states how many.
 - All deletion is soft: the items are marked deleted, not erased, so the action can be undone.
-- After a delete, an "Undo" prompt shows for a few seconds. Deleted items also sit in a Trash view, where they can be restored for 30 days.
+- Every deletion can be undone: of a task, an event (with its tasks) or a scope (with its tasks and events). After a delete, an "Undo" prompt shows for a few seconds, also on top of an open dialog. Deleted items also sit in a Trash view, where they can be restored for 30 days.
 - After 30 days the content is erased: the text is blanked and removed from the change log. An empty marker stays so that other devices learn the item was deleted.
 - Undoing the deletion of an event or scope restores it together with the tasks that were removed with it. Tasks deleted separately beforehand stay deleted.
-- A task restored after its scope was deleted returns to the Inbox.
+- A task or event restored after its scope was deleted returns to the Inbox. A task restored after its event was deleted comes back without the link.
 
 ### Conference workflow
 
@@ -84,7 +85,7 @@ A conference is tracked with the pieces above and nothing else:
 
 1. A multi-day event marked as a conference, in whichever scope fits.
 2. Linked tasks for the work around it: a CFP task due at the CFP closing time (with its time zone), writing the abstract, booking travel.
-3. The submission status on the event, changed by hand as the CFP progresses.
+3. The conference status on the event, changed by hand: attending, then CFP submitted, then speaking if the proposal is accepted.
 
 Both the conference dates and the CFP deadline appear in the unified list and on the calendar.
 
@@ -94,7 +95,7 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 - Source in the first release: ICS subscription URLs only. The URL is treated as a secret and stored in the encrypted database.
 - Each feed is assigned to a scope when it is added. Its events follow that scope's filter toggle.
 - Feeds refresh on a polling interval and are cached locally so they show offline.
-- Repeating events in feeds are expanded with the same repeat-rule engine as Daybook's own events.
+- Feeds can contain repeating events even though Daybook's own events do not repeat. How those are expanded is an open question for the ICS step.
 
 ## Views
 
@@ -105,14 +106,18 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 - Scope toggles filter it. Switching a scope off removes that scope's tasks, events and feeds from the list; switching it on adds them back.
 - Only tasks with a due date appear here. A task without one is found in its scope.
 - Tasks with a start date in the future are hidden until that date.
-- Within a day: tasks with a time come first in time order, then tasks without a time grouped by scope (Inbox first, then scopes in their order), each group in manual order. Events will slot in by time.
-- A task whose time has passed today stays under today, marked overdue. Tasks from earlier days are in the overdue section.
+- Within a day: first events with no start time that day (all-day events, and later days of an event that began earlier), by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by scope (Inbox first, then scopes in their order), each group in manual order.
+- An event that spans several days is listed under each day it covers, marked "day 2 of 3". Its start time shows on its first day and its end time on its last.
+- A task whose time has passed today stays under today, marked overdue. Tasks from earlier days are in the overdue section. Events are never overdue; one that has ended today stays under today, dimmed.
 - Dragging a task onto another day changes its date and keeps its time. Reordering is done in the scope view. Dragging never changes a task's scope.
 
 ### Calendar
 
-- Shows Daybook events, external events, and tasks on their due date.
+- A month grid of whole weeks. The week starts on Monday unless changed in Settings to Sunday or Saturday; the setting is kept per device.
+- Shows Daybook events on every day they cover, external events, and tasks on their due date. Unlike the unified list it also shows completed tasks and tasks still before their start date.
 - The same scope toggles apply.
+- Clicking a day adds an event there; clicking an item opens it; dragging a task to another day reschedules it.
+- Week and day views are not in the first release.
 
 ### Scope view
 
@@ -144,7 +149,8 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 ## Out of scope for the first release
 
 - Subtasks, tags, recurring tasks, task priority.
-- Any connection between a conference's submission status and its tasks.
+- Repeating events; week and day calendar views.
+- Any connection between a conference's status and its tasks.
 - Writing to external calendars; sign-in integrations with Google, Microsoft or CalDAV.
 - Sharing, collaboration, multiple users.
 - Sync and mobile (planned, later milestones).
@@ -155,13 +161,13 @@ Both the conference dates and the CFP deadline appear in the unified list and on
 Needed before the milestone named in brackets.
 
 1. **Links to external events (ICS overlay).** Whether a task can be linked to a read-only external event, for a conference that already sits in another calendar. Proposed: not in the first release.
-2. **Multi-day events in the list (events).** Proposed: shown under each day they span, marked "day 2 of 3".
-3. **Calendar views (events).** Which of day, week, month are needed first.
-4. **Repeat editing (events).** Whether "this and following" is offered alongside "this one" and "all".
+2. **Repeating events in feeds (ICS overlay).** Feeds contain repeat rules; Daybook has no repeat engine of its own. Options: expand them with a library, or show only the first occurrence.
+3. **Dragging events (later).** Whether an event can be dragged to another day in the calendar or the list, as a task can.
+4. **The rejected status (later).** "CFP rejected" was kept from the earlier list of statuses; whether a rejected proposal should instead go back to "attending".
 5. **Reminder details (reminders).** Defaults, snooze, several reminders per item, reminders for external events.
-6. **Locale (events).** Week start, 12/24-hour clock, translations. Times are shown in 24-hour form for now.
+6. **Locale (release).** 12/24-hour clock and translations. Times are shown in 24-hour form for now.
 7. **Quick capture (reminders).** Global hotkey, natural-language dates.
 8. **Data safety (release).** Backup, plain export formats (the database file is unreadable without the key), import from other apps.
 9. **Release engineering (release).** Signing certificates, Linux package formats, auto-update channel.
-10. **Status and task linkage (later).** Whether and how a conference's submission status should relate to its linked tasks. Deliberately deferred.
+10. **Status and task linkage (later).** Whether and how a conference's status should relate to its linked tasks. Deliberately deferred.
 11. **Emptying the Trash by hand (later).** Whether to offer "delete now" in addition to the 30-day erasure.

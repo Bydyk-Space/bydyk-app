@@ -9,9 +9,11 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use engine::scopes::Scope;
-use engine::settings::{Settings, Theme};
-use engine::tasks::{NewTask, Task, TaskEdit, Upcoming};
+use engine::agenda::{Calendar, Upcoming};
+use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
+use engine::scopes::{Removed, Scope};
+use engine::settings::{Settings, Theme, WeekStart};
+use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::trash::Trash;
 use engine::{Status, Vault};
 use tauri::{AppHandle, State};
@@ -145,7 +147,7 @@ pub(crate) fn report_frontend_error(message: String) {
 
 // ------------------------------------------------------------------ scopes
 
-/// Live scopes, the Inbox first, with their open-task counts.
+/// Live scopes, the Inbox first, with their open-task and event counts.
 #[tauri::command(async)]
 pub(crate) fn list_scopes(state: State<'_, AppState>) -> CommandResult<Vec<Scope>> {
     Ok(state.vault().scopes()?)
@@ -176,19 +178,19 @@ pub(crate) fn move_scope(
     Ok(state.vault().move_scope(&id, before.as_deref())?)
 }
 
-/// Deletes a scope and every task in it. Returns how many tasks went with it.
+/// Deletes a scope with every task and event in it. Returns how many went with it.
 #[tauri::command(async)]
-pub(crate) fn delete_scope(state: State<'_, AppState>, id: String) -> CommandResult<u32> {
+pub(crate) fn delete_scope(state: State<'_, AppState>, id: String) -> CommandResult<Removed> {
     Ok(state.vault().delete_scope(&id)?)
 }
 
-/// Brings back a deleted scope and the tasks deleted with it.
+/// Brings back a deleted scope and the tasks and events deleted with it.
 #[tauri::command(async)]
 pub(crate) fn restore_scope(state: State<'_, AppState>, id: String) -> CommandResult<()> {
     Ok(state.vault().restore_scope(&id)?)
 }
 
-/// Switches a scope on or off in the upcoming list.
+/// Switches a scope on or off in the upcoming list and the calendar.
 #[tauri::command(async)]
 pub(crate) fn set_scope_visible(
     state: State<'_, AppState>,
@@ -198,13 +200,25 @@ pub(crate) fn set_scope_visible(
     Ok(state.vault().set_scope_visible(&id, visible)?)
 }
 
-// ------------------------------------------------------------------- tasks
+// ------------------------------------------------------------------ agenda
 
-/// Overdue tasks, then today and the next seven days.
+/// Overdue tasks, then today and the next seven days with their tasks and events.
 #[tauri::command(async)]
 pub(crate) fn upcoming(state: State<'_, AppState>) -> CommandResult<Upcoming> {
     Ok(state.vault().upcoming()?)
 }
+
+/// The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and events.
+#[tauri::command(async)]
+pub(crate) fn calendar(
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> CommandResult<Calendar> {
+    Ok(state.vault().calendar(&from, &to)?)
+}
+
+// ------------------------------------------------------------------- tasks
 
 /// The tasks of one scope in manual order, open ones first.
 #[tauri::command(async)]
@@ -272,9 +286,64 @@ pub(crate) fn restore_task(state: State<'_, AppState>, id: String) -> CommandRes
     Ok(state.vault().restore_task(&id)?)
 }
 
+// ------------------------------------------------------------------ events
+
+/// Every event, the latest start first.
+#[tauri::command(async)]
+pub(crate) fn list_events(state: State<'_, AppState>) -> CommandResult<Vec<Event>> {
+    Ok(state.vault().events()?)
+}
+
+/// The tasks linked to an event, open ones first.
+#[tauri::command(async)]
+pub(crate) fn event_tasks(
+    state: State<'_, AppState>,
+    event_id: String,
+) -> CommandResult<Vec<Task>> {
+    Ok(state.vault().event_tasks(&event_id)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn create_event(state: State<'_, AppState>, event: NewEvent) -> CommandResult<Event> {
+    Ok(state.vault().create_event(&event)?)
+}
+
+/// Saves the event editor's form. Only fields that changed are written.
+#[tauri::command(async)]
+pub(crate) fn update_event(
+    state: State<'_, AppState>,
+    id: String,
+    edit: EventEdit,
+) -> CommandResult<Event> {
+    Ok(state.vault().update_event(&id, &edit)?)
+}
+
+/// Sets a conference's status: attending, submitted, speaking or rejected.
+#[tauri::command(async)]
+pub(crate) fn set_conference_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: ConferenceStatus,
+) -> CommandResult<()> {
+    Ok(state.vault().set_conference_status(&id, status)?)
+}
+
+/// Moves an event and the tasks linked to it to the Trash. Returns how many
+/// tasks went with it.
+#[tauri::command(async)]
+pub(crate) fn delete_event(state: State<'_, AppState>, id: String) -> CommandResult<u32> {
+    Ok(state.vault().delete_event(&id)?)
+}
+
+/// Brings back a deleted event and the tasks deleted with it.
+#[tauri::command(async)]
+pub(crate) fn restore_event(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().restore_event(&id)?)
+}
+
 // ------------------------------------------------------------------- trash
 
-/// Deleted scopes and tasks that can still be restored.
+/// Deleted scopes, events and tasks that can still be restored.
 #[tauri::command(async)]
 pub(crate) fn trash(state: State<'_, AppState>) -> CommandResult<Trash> {
     Ok(state.vault().trash()?)
@@ -292,7 +361,16 @@ pub(crate) fn set_theme(state: State<'_, AppState>, theme: Theme) -> CommandResu
     Ok(state.vault().set_theme(theme)?)
 }
 
-/// Sets the time zone offered for a task's time, or clears it with `null`.
+/// Sets the day the calendar's weeks begin on.
+#[tauri::command(async)]
+pub(crate) fn set_week_start(
+    state: State<'_, AppState>,
+    week_start: WeekStart,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_week_start(week_start)?)
+}
+
+/// Sets the time zone offered for a task's or event's time, or clears it with `null`.
 #[tauri::command(async)]
 pub(crate) fn set_default_zone(
     state: State<'_, AppState>,

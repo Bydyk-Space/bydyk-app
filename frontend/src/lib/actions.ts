@@ -3,7 +3,17 @@
 // components can call these straight from event handlers.
 
 import { app, call } from "./app.svelte.ts";
-import { commands, type NewTask, type Scope, type Task, type TaskEdit } from "./bindings.ts";
+import {
+  commands,
+  type Event,
+  type EventEdit,
+  type NewEvent,
+  type NewTask,
+  type Scope,
+  type ConferenceStatus,
+  type Task,
+  type TaskEdit,
+} from "./bindings.ts";
 
 /** Runs a change and reloads. Resolves to whether it succeeded. */
 async function change(work: () => Promise<void>): Promise<boolean> {
@@ -23,6 +33,8 @@ async function change(work: () => Promise<void>): Promise<boolean> {
 }
 
 const quoted = (text: string) => `“${text}”`;
+const counted = (count: number, one: string, many: string) =>
+  count === 1 ? `its ${one}` : `its ${count} ${many}`;
 
 // ------------------------------------------------------------------- tasks
 
@@ -78,6 +90,42 @@ export function moveTask(id: string, before: string | null) {
   });
 }
 
+// ------------------------------------------------------------------ events
+
+export function addEvent(event: NewEvent) {
+  return change(async () => {
+    await call(commands.createEvent(event));
+  });
+}
+
+export function saveEvent(id: string, edit: EventEdit) {
+  return change(async () => {
+    await call(commands.updateEvent(id, edit));
+  });
+}
+
+/** Deletes an event and the tasks linked to it; Undo brings all of them back. */
+export function deleteEvent(event: Event) {
+  return change(async () => {
+    const tasks = await call(commands.deleteEvent(event.id));
+    const withTasks = tasks === 0 ? "" : ` and ${counted(tasks, "task", "tasks")}`;
+    app.notify(`Deleted ${quoted(event.title)}${withTasks}`, () => restoreEvent(event.id));
+  });
+}
+
+export function restoreEvent(id: string) {
+  return change(async () => {
+    await call(commands.restoreEvent(id));
+  });
+}
+
+/** Sets a conference's status. */
+export function setConferenceStatus(id: string, status: ConferenceStatus) {
+  return change(async () => {
+    await call(commands.setConferenceStatus(id, status));
+  });
+}
+
 // ------------------------------------------------------------------ scopes
 
 /** Resolves to the new scope's id, or null if it could not be created. */
@@ -104,9 +152,13 @@ export function moveScope(id: string, before: string | null) {
 
 export function deleteScope(scope: Scope) {
   return change(async () => {
-    const tasks = await call(commands.deleteScope(scope.id));
-    const withTasks = tasks === 0 ? "" : tasks === 1 ? " and its task" : ` and its ${tasks} tasks`;
-    app.notify(`Deleted ${quoted(scope.name)}${withTasks}`, () => restoreScope(scope.id));
+    const removed = await call(commands.deleteScope(scope.id));
+    const parts = [
+      removed.tasks > 0 ? counted(removed.tasks, "task", "tasks") : null,
+      removed.events > 0 ? counted(removed.events, "event", "events") : null,
+    ].filter((part) => part !== null);
+    const withContents = parts.length > 0 ? ` and ${parts.join(" and ")}` : "";
+    app.notify(`Deleted ${quoted(scope.name)}${withContents}`, () => restoreScope(scope.id));
   });
 }
 

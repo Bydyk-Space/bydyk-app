@@ -32,6 +32,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "tasks",
         sql: include_str!("../migrations/0002_tasks.sql"),
     },
+    Migration {
+        version: 3,
+        name: "events",
+        sql: include_str!("../migrations/0003_events.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "conference status",
+        sql: include_str!("../migrations/0004_conference_status.sql"),
+    },
 ];
 
 const BACKUPS_TO_KEEP: usize = 5;
@@ -283,6 +293,67 @@ mod tests {
         for (index, migration) in MIGRATIONS.iter().enumerate() {
             assert_eq!(migration.version as usize, index + 1);
         }
+    }
+
+    /// Migration 4 renames the submission status and two of its values, in
+    /// the table and in the change log.
+    #[test]
+    fn the_submission_status_becomes_the_conference_status() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture
+            .migrate(&mut conn, &MIGRATIONS[..3])
+            .expect("to version 3");
+        for (id, submission) in [
+            ("a", "to_submit"),
+            ("b", "submitted"),
+            ("c", "accepted"),
+            ("d", "rejected"),
+        ] {
+            conn.execute(
+                "INSERT INTO events (id, submission) VALUES (?1, ?2)",
+                [id, submission],
+            )
+            .expect("insert event");
+            conn.execute(
+                "INSERT INTO changes (hlc, table_name, row_id, column_name, value)
+                 VALUES (?1, 'events', ?1, 'submission', ?2)",
+                [id, &format!("\"{submission}\"")],
+            )
+            .expect("insert change");
+        }
+
+        fixture
+            .migrate(&mut conn, &MIGRATIONS[..4])
+            .expect("to version 4");
+
+        let read = |sql: &str| -> Vec<String> {
+            let mut statement = conn.prepare(sql).expect("prepare");
+            statement
+                .query_map([], |row| row.get(0))
+                .expect("query")
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .expect("rows")
+        };
+        assert_eq!(
+            read("SELECT conference_status FROM events ORDER BY id"),
+            ["attending", "submitted", "speaking", "rejected"]
+        );
+        assert_eq!(
+            read(
+                "SELECT value FROM changes WHERE column_name = 'conference_status' ORDER BY row_id"
+            ),
+            [
+                "\"attending\"",
+                "\"submitted\"",
+                "\"speaking\"",
+                "\"rejected\""
+            ]
+        );
+        assert_eq!(
+            read("SELECT name FROM pragma_table_info('events') WHERE name = 'submission'"),
+            [] as [&str; 0]
+        );
     }
 
     #[test]

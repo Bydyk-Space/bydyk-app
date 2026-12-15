@@ -6,7 +6,7 @@ Companion to [requirements.md](requirements.md). Steps are ordered by dependency
 | ---- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
 | 1    | Foundations              | An empty but real app: encrypted database, recovery code, typed core-to-UI bridge, CI on three systems. |
 | 2    | Scopes and tasks         | A usable task manager with the unified list.                                                            |
-| 3    | Events and calendar      | Own events with repeats, calendar views, linked tasks, the conference workflow.                         |
+| 3    | Events and calendar      | Own events, a month calendar, linked tasks, the conference workflow.                                    |
 | 4    | ICS overlay              | External calendars shown read-only in the list and calendar.                                            |
 | 5    | Reminders and background | Tray or menu bar presence, notifications, start at login.                                               |
 | 6    | Public release           | Signed installers, auto-update, onboarding, backup and export.                                          |
@@ -72,15 +72,19 @@ Left out of this step: archiving a scope (switching it off in the list covers hi
 
 ## Step 3: Events and calendar
 
+**Status, 15 December 2026:** built. The engine is covered by tests; the screens have only been checked by type checker and linter, not by automated UI tests.
+
 **Done when:** a conference can be tracked from CFP to result.
 
-- Events: create, edit, delete; all-day and timed; time zones.
-- Repeat rules with exceptions.
-- Calendar views.
-- Events and tasks-by-due-date in the unified list and calendar.
-- Task-to-event links (many tasks per event), per occurrence for repeating events.
-- Deleting an event soft-deletes its linked tasks after a confirmation with the task count; undo restores the event and those tasks together.
-- Conference marker with a manually set submission status.
+- Events: create, edit, delete; all-day and timed; time zones; location and notes.
+- Month calendar with events, tasks on their due date, and drag to reschedule a task.
+- Events and tasks-by-due-date together in the unified list; multi-day events under each day they cover.
+- Task-to-event links (many tasks per event), set from the event or from the task.
+- Deleting an event soft-deletes its linked tasks after a confirmation with the task count; undo restores the event and those tasks together. Deleted events sit in the Trash like tasks.
+- Conference marker with a manually set status: attending, CFP submitted, speaking, CFP rejected.
+- Week start setting (Monday, Sunday or Saturday).
+
+Decided 15 December 2026: events do not repeat, and the calendar has a month view only. Left out of this step: week and day views, and dragging events.
 
 ## Step 4: ICS overlay
 
@@ -88,7 +92,7 @@ Left out of this step: archiving a scope (switching it off in the list covers hi
 
 - Add, edit and remove subscriptions, each assigned to a scope.
 - Fetch on an interval, parse, cache for offline use; report feeds that fail.
-- Expand repeating events and handle feed time zones.
+- Decide how repeating events in feeds are shown (Daybook has no repeat engine of its own); handle feed time zones.
 - External events in the unified list and calendar, visibly distinct and not editable.
 
 ## Step 5: Reminders and background

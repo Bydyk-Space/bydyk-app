@@ -5,6 +5,7 @@
   import { app } from "#lib/app.svelte.ts";
   import { commands } from "#lib/bindings.ts";
   import Card from "#lib/components/Card.svelte";
+  import EventEditor from "#lib/components/EventEditor.svelte";
   import RecoveryCode from "#lib/components/RecoveryCode.svelte";
   import Sidebar from "#lib/components/Sidebar.svelte";
   import TaskEditor from "#lib/components/TaskEditor.svelte";
@@ -87,6 +88,7 @@
       {@render children()}
     </main>
   </div>
+  <EventEditor />
   <TaskEditor />
   <Toast />
 {/if}

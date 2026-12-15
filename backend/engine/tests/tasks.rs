@@ -2,10 +2,12 @@
 
 #![expect(clippy::expect_used, reason = "tests fail by panicking")]
 
+use engine::agenda::{Entry, Upcoming};
 use engine::dates::{Due, Now};
 use engine::ids::INBOX_SCOPE_ID;
 use engine::keystore::MemoryKeyStore;
-use engine::tasks::{NewTask, Task, TaskEdit, Upcoming};
+use engine::scopes::Removed;
+use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::{Error, Vault};
 
 /// A Monday morning in Kyiv (UTC+2).
@@ -66,6 +68,7 @@ fn edit_of(task: &Task) -> TaskEdit {
         scope_id: task.scope_id.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
+        event_id: task.event_id.clone(),
     }
 }
 
@@ -78,8 +81,14 @@ fn day<'a>(upcoming: &'a Upcoming, date: &str) -> Vec<&'a str> {
         .days
         .iter()
         .find(|day| day.date == date)
-        .map(|day| titles(&day.tasks))
         .expect("the day is in the list")
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Task { task } => task.title.as_str(),
+            Entry::Event { event, .. } => event.title.as_str(),
+        })
+        .collect()
 }
 
 #[test]
@@ -267,6 +276,7 @@ fn editing_changes_every_field_and_moving_scope_joins_the_end() {
                 scope_id: work.clone(),
                 due: due_at("2026-12-20", "17:00", Some("Europe/Kyiv")),
                 start_date: Some("2026-12-10".into()),
+                event_id: None,
             },
         )
         .expect("update");
@@ -305,6 +315,7 @@ fn a_task_can_be_created_with_every_field_at_once() {
             due: due_at("2026-12-18", "09:00", None),
             start_date: Some("2026-12-16".into()),
             notes: Some("Reuse the *intro* from last year.".into()),
+            event_id: None,
         })
         .expect("create");
 
@@ -498,7 +509,13 @@ fn deleting_a_scope_takes_its_tasks_and_restoring_brings_back_exactly_those() {
     let earlier = add(&mut vault, "deleted earlier", Some(&work), None);
     vault.delete_task(&earlier.id).expect("delete one first");
 
-    assert_eq!(vault.delete_scope(&work).expect("delete scope"), 2);
+    assert_eq!(
+        vault.delete_scope(&work).expect("delete scope"),
+        Removed {
+            tasks: 2,
+            events: 0
+        }
+    );
     assert_eq!(
         vault
             .scopes()

@@ -1,14 +1,20 @@
 <script lang="ts">
-  import { app } from "#lib/app.svelte.ts";
+  import { app, type ToastLayer } from "#lib/app.svelte.ts";
+
+  // The message at the bottom of the window, with its Undo button. There is
+  // one of these on the page and one inside each editor dialog; only the one
+  // on the layer currently in front shows, so Undo can always be clicked.
+  let { layer = "page" }: { layer?: ToastLayer } = $props();
 
   // How long a message stays before it goes away by itself.
   const VISIBLE_MS = 8000;
 
   let busy = $state(false);
+  let showing = $derived(app.toast !== null && app.toastLayer === layer);
 
   $effect(() => {
     const shown = app.toast;
-    if (!shown) return;
+    if (!shown || !showing) return;
     const timer = setTimeout(() => {
       if (app.toast === shown) app.toast = null;
     }, VISIBLE_MS);
@@ -26,7 +32,7 @@
 </script>
 
 <div class="region" aria-live="polite">
-  {#if app.toast}
+  {#if app.toast && showing}
     <div class="toast" class:error={app.toast.kind === "error"} role="status">
       <span class="message">{app.toast.message}</span>
       {#if app.toast.undo}

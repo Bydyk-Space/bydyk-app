@@ -1,14 +1,17 @@
 <script lang="ts">
-  // An optional time of day, picked as an hour and a minute. Two plain lists
-  // work the same in every webview, which the built-in time input does not.
-  // "--" for the hour means no time.
+  // A time of day, picked as an hour and a minute. Two plain lists work the
+  // same in every webview, which the built-in time input does not. "--" for
+  // the hour means no time; with `required` that choice is not offered.
   let {
     value = $bindable(""),
     label,
+    required = false,
   }: {
     /** `HH:MM` in 24-hour form, or "" for none. */
     value: string;
     label: string;
+    /** The time cannot be cleared. */
+    required?: boolean;
   } = $props();
 
   const NONE = "";
@@ -26,7 +29,9 @@
 
 <span class="set" role="group" aria-label={label}>
   <select aria-label="Hour" value={hour} onchange={(event) => setHour(event.currentTarget.value)}>
-    <option value={NONE}>--</option>
+    {#if !required || value === ""}
+      <option value={NONE}>--</option>
+    {/if}
     {#each hours as option (option)}
       <option value={option}>{option}</option>
     {/each}
@@ -45,7 +50,7 @@
       <option value={option}>{option}</option>
     {/each}
   </select>
-  {#if value !== ""}
+  {#if value !== "" && !required}
     <button class="button plain" type="button" onclick={() => (value = "")}>Clear</button>
   {/if}
 </span>

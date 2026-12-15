@@ -1,7 +1,7 @@
 <script lang="ts">
   import { localToday } from "#lib/dates.ts";
 
-  // An optional date.
+  // A date, optional unless `required`.
   //
   // By default the date input is always there, ready to use. With `addLabel`
   // it stays behind a button until wanted, for dates most tasks never have:
@@ -10,12 +10,15 @@
     value = $bindable(""),
     label,
     addLabel,
+    required = false,
   }: {
     /** `YYYY-MM-DD`, or "" for none. */
     value: string;
     label: string;
     /** If given, an empty field shows this button instead of the input. */
     addLabel?: string;
+    /** The date cannot be cleared. */
+    required?: boolean;
   } = $props();
 </script>
 
@@ -23,8 +26,8 @@
   <button class="button" type="button" onclick={() => (value = localToday())}>{addLabel}</button>
 {:else}
   <span class="set">
-    <input type="date" aria-label={label} bind:value />
-    {#if value !== ""}
+    <input type="date" aria-label={label} {required} bind:value />
+    {#if value !== "" && !required}
       <button class="button plain" type="button" onclick={() => (value = "")}>Clear</button>
     {/if}
   </span>

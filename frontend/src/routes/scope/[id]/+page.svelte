@@ -144,6 +144,11 @@
       The scope and its {scope.openTasks} open {scope.openTasks === 1 ? "task" : "tasks"} move to the
       Trash, along with any completed ones.
     {/if}
+    {#if scope.events === 1}
+      Its 1 event goes too, with the tasks that belong to it.
+    {:else if scope.events > 1}
+      Its {scope.events} events go too, with the tasks that belong to them.
+    {/if}
     You can restore them for 30 days.
   </ConfirmDialog>
 {:else}

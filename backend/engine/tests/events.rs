@@ -1,0 +1,804 @@
+//! Events, their linked tasks, and how both show in the upcoming list and
+//! the calendar, driven through the vault.
+
+#![expect(clippy::expect_used, reason = "tests fail by panicking")]
+
+use engine::agenda::{Day, Entry};
+use engine::dates::{Due, Now};
+use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent, When};
+use engine::ids::INBOX_SCOPE_ID;
+use engine::keystore::MemoryKeyStore;
+use engine::scopes::Removed;
+use engine::tasks::{NewTask, Task, TaskEdit};
+use engine::{Error, Vault};
+
+/// A Monday morning in Kyiv (UTC+2).
+const NOW: &str = "2026-12-14T10:00:00+02:00[Europe/Kyiv]";
+
+fn at(moment: &str) -> Now {
+    Now::at(moment.parse().expect("a zoned date-time"))
+}
+
+fn vault() -> (tempfile::TempDir, Vault) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut vault = Vault::new(dir.path().join("data"), MemoryKeyStore::new());
+    vault.start().expect("start");
+    vault.create(None).expect("create");
+    vault.set_now(Some(at(NOW)));
+    (dir, vault)
+}
+
+/// `start` and `end` are "2026-12-20" or "2026-12-20 09:00".
+fn when(start: &str, end: &str) -> When {
+    let split = |text: &str| match text.split_once(' ') {
+        Some((date, time)) => (date.to_string(), Some(time.to_string())),
+        None => (text.to_string(), None),
+    };
+    let (start_date, start_time) = split(start);
+    let (end_date, end_time) = split(end);
+    When {
+        start_date,
+        end_date,
+        start_time,
+        end_time,
+        zone: None,
+    }
+}
+
+fn add_event(vault: &mut Vault, title: &str, scope: Option<&str>, when: When) -> Event {
+    vault
+        .create_event(&NewEvent {
+            title: title.into(),
+            scope_id: scope.map(Into::into),
+            when,
+            ..NewEvent::default()
+        })
+        .expect("create event")
+}
+
+fn add_task(vault: &mut Vault, title: &str, due: Option<&str>, event: Option<&str>) -> Task {
+    vault
+        .create_task(&NewTask {
+            title: title.into(),
+            due: due.map(|date| Due {
+                date: date.into(),
+                time: None,
+                zone: None,
+            }),
+            event_id: event.map(Into::into),
+            ..NewTask::default()
+        })
+        .expect("create task")
+}
+
+fn timed_task(vault: &mut Vault, title: &str, date: &str, time: &str) -> Task {
+    vault
+        .create_task(&NewTask {
+            title: title.into(),
+            due: Some(Due {
+                date: date.into(),
+                time: Some(time.into()),
+                zone: None,
+            }),
+            ..NewTask::default()
+        })
+        .expect("create task")
+}
+
+fn edit_of(event: &Event) -> EventEdit {
+    EventEdit {
+        title: event.title.clone(),
+        notes: event.notes.clone(),
+        location: event.location.clone(),
+        scope_id: event.scope_id.clone(),
+        when: event.when.clone(),
+        conference: event.conference,
+        conference_status: event.conference_status,
+    }
+}
+
+/// A day's lines as text: a task is its title; an event is its title with
+/// what the list would show next to it.
+fn lines(days: &[Day], date: &str) -> Vec<String> {
+    days.iter()
+        .find(|day| day.date == date)
+        .expect("the day is in the list")
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Task { task } => task.title.clone(),
+            Entry::Event {
+                event,
+                day,
+                days,
+                starts,
+                ends,
+            } => {
+                let mut parts = vec![event.title.clone()];
+                if *days > 1 {
+                    parts.push(format!("({day}/{days})"));
+                }
+                parts.extend(starts.iter().map(|time| format!("from {time}")));
+                parts.extend(ends.iter().map(|time| format!("to {time}")));
+                parts.join(" ")
+            }
+        })
+        .collect()
+}
+
+fn titles(tasks: &[Task]) -> Vec<&str> {
+    tasks.iter().map(|task| task.title.as_str()).collect()
+}
+
+const NOTHING: [&str; 0] = [];
+
+#[test]
+fn an_event_is_created_with_every_field_and_read_back() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    let event = vault
+        .create_event(&NewEvent {
+            title: "  Planning  ".into(),
+            scope_id: Some(work.clone()),
+            when: when("2026-12-16 14:00", "2026-12-16 15:30"),
+            location: Some(" Room 4 ".into()),
+            notes: Some("Bring the roadmap.".into()),
+            conference: false,
+        })
+        .expect("create");
+
+    assert_eq!(event.title, "Planning", "titles are trimmed");
+    assert_eq!(event.location, "Room 4");
+    assert_eq!(event.notes, "Bring the roadmap.");
+    assert_eq!(event.scope_id, work);
+    assert_eq!(event.when, when("2026-12-16 14:00", "2026-12-16 15:30"));
+    assert_eq!(event.local.start_time.as_deref(), Some("14:00"));
+    assert_eq!(event.local.end_time.as_deref(), Some("15:30"));
+    assert!(!event.conference);
+    assert!(!event.past);
+    assert_eq!(event.task_count, 0);
+    assert_eq!(vault.event(&event.id).expect("event"), event);
+}
+
+#[test]
+fn an_event_without_a_scope_goes_to_the_inbox() {
+    let (_dir, mut vault) = vault();
+    let event = add_event(
+        &mut vault,
+        "Dentist",
+        None,
+        when("2026-12-15", "2026-12-15"),
+    );
+    assert_eq!(event.scope_id, INBOX_SCOPE_ID);
+}
+
+#[test]
+fn invalid_events_are_refused_and_change_nothing() {
+    let (_dir, mut vault) = vault();
+    let bad = |vault: &mut Vault, title: &str, when: When| {
+        let result = vault.create_event(&NewEvent {
+            title: title.into(),
+            when,
+            ..NewEvent::default()
+        });
+        assert!(matches!(result, Err(Error::Invalid(_))), "{result:?}");
+    };
+    bad(&mut vault, "   ", when("2026-12-15", "2026-12-15"));
+    bad(&mut vault, "Backwards", when("2026-12-16", "2026-12-15"));
+    bad(
+        &mut vault,
+        "Half timed",
+        when("2026-12-15 09:00", "2026-12-15"),
+    );
+    bad(&mut vault, "No date", when("", ""));
+
+    let missing_scope = vault.create_event(&NewEvent {
+        title: "Nowhere".into(),
+        scope_id: Some("0193b2c4-d5e6-7000-8000-00000000dead".into()),
+        when: when("2026-12-15", "2026-12-15"),
+        ..NewEvent::default()
+    });
+    assert!(matches!(missing_scope, Err(Error::NotFound("scope"))));
+    assert_eq!(vault.events().expect("events"), []);
+}
+
+#[test]
+fn a_day_lists_untimed_events_then_everything_timed_then_untimed_tasks() {
+    let (_dir, mut vault) = vault();
+    add_task(&mut vault, "untimed task", Some("2026-12-15"), None);
+    timed_task(&mut vault, "task at 09:00", "2026-12-15", "09:00");
+    timed_task(&mut vault, "task at 14:00", "2026-12-15", "14:00");
+    add_event(
+        &mut vault,
+        "Lunch",
+        None,
+        when("2026-12-15 12:00", "2026-12-15 13:00"),
+    );
+    add_event(
+        &mut vault,
+        "Standup",
+        None,
+        when("2026-12-15 09:00", "2026-12-15 09:15"),
+    );
+    add_event(
+        &mut vault,
+        "Zoo day",
+        None,
+        when("2026-12-15", "2026-12-15"),
+    );
+    add_event(
+        &mut vault,
+        "Birthday",
+        None,
+        when("2026-12-15", "2026-12-15"),
+    );
+
+    let upcoming = vault.upcoming().expect("upcoming");
+    assert_eq!(
+        lines(&upcoming.days, "2026-12-15"),
+        [
+            "Birthday",
+            "Zoo day",
+            "Standup from 09:00 to 09:15",
+            "task at 09:00",
+            "Lunch from 12:00 to 13:00",
+            "task at 14:00",
+            "untimed task",
+        ]
+    );
+}
+
+#[test]
+fn a_multi_day_event_shows_under_each_of_its_days() {
+    let (_dir, mut vault) = vault();
+    add_event(
+        &mut vault,
+        "RustConf",
+        None,
+        when("2026-12-15", "2026-12-17"),
+    );
+    // Starts Wednesday evening, ends Friday noon.
+    add_event(
+        &mut vault,
+        "Retreat",
+        None,
+        when("2026-12-16 18:00", "2026-12-18 12:00"),
+    );
+
+    let days = vault.upcoming().expect("upcoming").days;
+    assert_eq!(lines(&days, "2026-12-14"), NOTHING);
+    assert_eq!(lines(&days, "2026-12-15"), ["RustConf (1/3)"]);
+    assert_eq!(
+        lines(&days, "2026-12-16"),
+        ["RustConf (2/3)", "Retreat (1/3) from 18:00"]
+    );
+    assert_eq!(
+        lines(&days, "2026-12-17"),
+        ["Retreat (2/3)", "RustConf (3/3)"]
+    );
+    assert_eq!(lines(&days, "2026-12-18"), ["Retreat (3/3) to 12:00"]);
+    assert_eq!(lines(&days, "2026-12-19"), NOTHING);
+}
+
+#[test]
+fn an_event_that_began_before_today_still_shows_on_its_remaining_days() {
+    let (_dir, mut vault) = vault();
+    add_event(
+        &mut vault,
+        "Long trip",
+        None,
+        when("2026-12-12", "2026-12-15"),
+    );
+    add_event(&mut vault, "Over", None, when("2026-12-12", "2026-12-13"));
+
+    let upcoming = vault.upcoming().expect("upcoming");
+    assert_eq!(lines(&upcoming.days, "2026-12-14"), ["Long trip (3/4)"]);
+    assert_eq!(lines(&upcoming.days, "2026-12-15"), ["Long trip (4/4)"]);
+    assert_eq!(upcoming.overdue, [], "events are never overdue");
+}
+
+#[test]
+fn an_event_pinned_to_another_zone_shows_in_local_time() {
+    let (_dir, mut vault) = vault();
+    // 20:00 to 21:00 on the 14th in San Francisco is 06:00 to 07:00 on the 15th in Kyiv.
+    let talk = add_event(
+        &mut vault,
+        "Remote talk",
+        None,
+        When {
+            zone: Some("America/Los_Angeles".into()),
+            ..when("2026-12-14 20:00", "2026-12-14 21:00")
+        },
+    );
+    assert_eq!(talk.when.start_date, "2026-12-14", "stored as entered");
+    assert_eq!(talk.local.start_date, "2026-12-15");
+    assert_eq!(talk.local.start_time.as_deref(), Some("06:00"));
+
+    let days = vault.upcoming().expect("upcoming").days;
+    assert_eq!(lines(&days, "2026-12-14"), NOTHING);
+    assert_eq!(
+        lines(&days, "2026-12-15"),
+        ["Remote talk from 06:00 to 07:00"]
+    );
+}
+
+#[test]
+fn an_event_is_past_once_it_has_ended() {
+    let (_dir, mut vault) = vault();
+    let early = add_event(
+        &mut vault,
+        "Breakfast",
+        None,
+        when("2026-12-14 08:00", "2026-12-14 09:00"),
+    );
+    let all_day = add_event(&mut vault, "Today", None, when("2026-12-14", "2026-12-14"));
+    assert!(early.past, "it ended an hour ago");
+    assert!(
+        !all_day.past,
+        "an all-day event lasts until the day is over"
+    );
+
+    // Still listed under today.
+    let days = vault.upcoming().expect("upcoming").days;
+    assert_eq!(
+        lines(&days, "2026-12-14"),
+        ["Today", "Breakfast from 08:00 to 09:00"]
+    );
+
+    vault.set_now(Some(at("2026-12-15T00:30:00+02:00[Europe/Kyiv]")));
+    assert!(vault.event(&all_day.id).expect("event").past);
+}
+
+#[test]
+fn switching_a_scope_off_removes_its_events_from_the_list_and_calendar() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    add_event(
+        &mut vault,
+        "Offsite",
+        Some(&work),
+        when("2026-12-15", "2026-12-15"),
+    );
+    add_event(
+        &mut vault,
+        "Dentist",
+        None,
+        when("2026-12-15", "2026-12-15"),
+    );
+
+    vault.set_scope_visible(&work, false).expect("hide");
+    let days = vault.upcoming().expect("upcoming").days;
+    assert_eq!(lines(&days, "2026-12-15"), ["Dentist"]);
+    let calendar = vault
+        .calendar("2026-12-01", "2026-12-31")
+        .expect("calendar");
+    assert_eq!(lines(&calendar.days, "2026-12-15"), ["Dentist"]);
+
+    vault.set_scope_visible(&work, true).expect("show");
+    let days = vault.upcoming().expect("upcoming").days;
+    assert_eq!(lines(&days, "2026-12-15"), ["Dentist", "Offsite"]);
+}
+
+#[test]
+fn the_calendar_covers_the_days_asked_for_and_includes_completed_and_deferred_tasks() {
+    let (_dir, mut vault) = vault();
+    add_event(&mut vault, "Trip", None, when("2026-11-29", "2026-12-02"));
+    add_task(&mut vault, "open", Some("2026-12-03"), None);
+    let done = add_task(&mut vault, "done", Some("2026-12-03"), None);
+    vault.set_task_completed(&done.id, true).expect("complete");
+    vault
+        .create_task(&NewTask {
+            title: "deferred".into(),
+            due: Some(Due {
+                date: "2026-12-30".into(),
+                time: None,
+                zone: None,
+            }),
+            start_date: Some("2026-12-25".into()),
+            ..NewTask::default()
+        })
+        .expect("create");
+    add_task(&mut vault, "outside", Some("2027-01-20"), None);
+
+    let calendar = vault
+        .calendar("2026-11-30", "2027-01-10")
+        .expect("calendar");
+    assert_eq!(calendar.today, "2026-12-14");
+    assert_eq!(calendar.days.len(), 42);
+    assert_eq!(calendar.days.first().expect("first").date, "2026-11-30");
+    assert_eq!(calendar.days.last().expect("last").date, "2027-01-10");
+
+    assert_eq!(lines(&calendar.days, "2026-11-30"), ["Trip (2/4)"]);
+    assert_eq!(lines(&calendar.days, "2026-12-02"), ["Trip (4/4)"]);
+    assert_eq!(lines(&calendar.days, "2026-12-03"), ["open", "done"]);
+    assert_eq!(lines(&calendar.days, "2026-12-30"), ["deferred"]);
+
+    // The upcoming list still leaves both of those out.
+    let total: usize = vault
+        .upcoming()
+        .expect("upcoming")
+        .days
+        .iter()
+        .map(|day| day.entries.len())
+        .sum();
+    assert_eq!(total, 0);
+}
+
+#[test]
+fn the_calendar_refuses_a_backwards_or_oversized_range() {
+    let (_dir, vault) = vault();
+    assert!(matches!(
+        vault.calendar("2026-12-10", "2026-12-01"),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        vault.calendar("2026-01-01", "2026-12-31"),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        vault.calendar("December", "2026-12-31"),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(
+        vault
+            .calendar("2026-12-01", "2026-12-01")
+            .expect("one day")
+            .days
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn editing_changes_every_field() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    let event = add_event(&mut vault, "Draft", None, when("2026-12-15", "2026-12-15"));
+
+    let edited = vault
+        .update_event(
+            &event.id,
+            &EventEdit {
+                title: "RustConf".into(),
+                notes: "Hotel booked.".into(),
+                location: "Montreal".into(),
+                scope_id: work.clone(),
+                when: when("2026-12-16", "2026-12-18"),
+                conference: true,
+                conference_status: ConferenceStatus::Submitted,
+            },
+        )
+        .expect("update");
+
+    assert_eq!(edited.title, "RustConf");
+    assert_eq!(edited.notes, "Hotel booked.");
+    assert_eq!(edited.location, "Montreal");
+    assert_eq!(edited.scope_id, work);
+    assert_eq!(edited.local.end_date, "2026-12-18");
+    assert!(edited.conference);
+    assert_eq!(edited.conference_status, ConferenceStatus::Submitted);
+
+    let mut backwards = edit_of(&edited);
+    backwards.when = when("2026-12-18", "2026-12-16");
+    assert!(matches!(
+        vault.update_event(&event.id, &backwards),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(vault.event(&event.id).expect("event"), edited);
+}
+
+#[test]
+fn the_conference_status_is_set_by_hand_and_only_on_a_conference() {
+    let (_dir, mut vault) = vault();
+    let conference = vault
+        .create_event(&NewEvent {
+            title: "RustConf".into(),
+            when: when("2026-12-16", "2026-12-18"),
+            conference: true,
+            ..NewEvent::default()
+        })
+        .expect("create");
+    assert_eq!(conference.conference_status, ConferenceStatus::Attending);
+
+    // Completing a linked task does not touch the status.
+    let cfp = add_task(
+        &mut vault,
+        "Submit CFP",
+        Some("2026-12-15"),
+        Some(&conference.id),
+    );
+    vault.set_task_completed(&cfp.id, true).expect("complete");
+    assert_eq!(
+        vault
+            .event(&conference.id)
+            .expect("event")
+            .conference_status,
+        ConferenceStatus::Attending
+    );
+
+    for status in [
+        ConferenceStatus::Submitted,
+        ConferenceStatus::Speaking,
+        ConferenceStatus::Rejected,
+        ConferenceStatus::Attending,
+    ] {
+        vault
+            .set_conference_status(&conference.id, status)
+            .expect("set status");
+        assert_eq!(
+            vault
+                .event(&conference.id)
+                .expect("event")
+                .conference_status,
+            status
+        );
+    }
+
+    let meeting = add_event(
+        &mut vault,
+        "Meeting",
+        None,
+        when("2026-12-15", "2026-12-15"),
+    );
+    assert!(matches!(
+        vault.set_conference_status(&meeting.id, ConferenceStatus::Speaking),
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[test]
+fn tasks_link_to_an_event_and_are_listed_with_it() {
+    let (_dir, mut vault) = vault();
+    let conference = add_event(
+        &mut vault,
+        "RustConf",
+        None,
+        when("2026-12-16", "2026-12-18"),
+    );
+    let travel = add_task(&mut vault, "Book travel", None, Some(&conference.id));
+    add_task(
+        &mut vault,
+        "Submit CFP",
+        Some("2026-12-15"),
+        Some(&conference.id),
+    );
+    let slides = add_task(
+        &mut vault,
+        "Slides",
+        Some("2026-12-16"),
+        Some(&conference.id),
+    );
+    let unrelated = add_task(&mut vault, "Unrelated", None, None);
+
+    assert_eq!(travel.event_id.as_deref(), Some(conference.id.as_str()));
+    assert_eq!(travel.event_title.as_deref(), Some("RustConf"));
+    assert_eq!(unrelated.event_id, None);
+    assert_eq!(vault.event(&conference.id).expect("event").task_count, 3);
+
+    // Dated ones by date, then undated; completed ones last.
+    vault
+        .set_task_completed(&slides.id, true)
+        .expect("complete");
+    assert_eq!(
+        titles(&vault.event_tasks(&conference.id).expect("tasks")),
+        ["Submit CFP", "Book travel", "Slides"]
+    );
+
+    // A linked task is an ordinary task: it shows on its own due date.
+    let days = vault.upcoming().expect("upcoming").days;
+    assert_eq!(lines(&days, "2026-12-15"), ["Submit CFP"]);
+
+    // The link can be added and removed in the task editor.
+    let edit = |task: &Task, event_id: Option<&str>| TaskEdit {
+        title: task.title.clone(),
+        notes: task.notes.clone(),
+        scope_id: task.scope_id.clone(),
+        due: task.due.clone(),
+        start_date: task.start_date.clone(),
+        event_id: event_id.map(Into::into),
+    };
+    let linked = vault
+        .update_task(&unrelated.id, &edit(&unrelated, Some(&conference.id)))
+        .expect("link");
+    assert_eq!(linked.event_title.as_deref(), Some("RustConf"));
+    let unlinked = vault
+        .update_task(&travel.id, &edit(&travel, None))
+        .expect("unlink");
+    assert_eq!(unlinked.event_id, None);
+    assert_eq!(vault.event(&conference.id).expect("event").task_count, 3);
+
+    let missing = vault.update_task(
+        &travel.id,
+        &edit(&travel, Some("0193b2c4-d5e6-7000-8000-00000000dead")),
+    );
+    assert!(matches!(missing, Err(Error::NotFound("event"))));
+}
+
+#[test]
+fn deleting_an_event_takes_its_tasks_and_restoring_brings_back_exactly_those() {
+    let (_dir, mut vault) = vault();
+    let conference = add_event(
+        &mut vault,
+        "RustConf",
+        None,
+        when("2026-12-16", "2026-12-18"),
+    );
+    add_task(
+        &mut vault,
+        "Submit CFP",
+        Some("2026-12-15"),
+        Some(&conference.id),
+    );
+    let done = add_task(&mut vault, "Book hotel", None, Some(&conference.id));
+    vault.set_task_completed(&done.id, true).expect("complete");
+    let earlier = add_task(&mut vault, "Deleted earlier", None, Some(&conference.id));
+    vault.delete_task(&earlier.id).expect("delete one first");
+    add_task(&mut vault, "Unrelated", Some("2026-12-15"), None);
+
+    assert_eq!(vault.delete_event(&conference.id).expect("delete"), 2);
+    assert!(matches!(
+        vault.event(&conference.id),
+        Err(Error::NotFound("event"))
+    ));
+    let days = vault.upcoming().expect("upcoming").days;
+    assert_eq!(lines(&days, "2026-12-15"), ["Unrelated"]);
+    assert_eq!(lines(&days, "2026-12-16"), NOTHING);
+
+    // The Trash shows the event once, with its task count, and the task that
+    // was deleted on its own separately.
+    let trash = vault.trash().expect("trash");
+    let trashed = trash.events.first().expect("the event");
+    assert_eq!(
+        (
+            trashed.title.as_str(),
+            trashed.task_count,
+            trashed.days_left
+        ),
+        ("RustConf", 2, 30)
+    );
+    assert_eq!(
+        trash
+            .tasks
+            .iter()
+            .map(|task| task.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Deleted earlier"]
+    );
+
+    vault.restore_event(&conference.id).expect("restore");
+    assert_eq!(
+        titles(&vault.event_tasks(&conference.id).expect("tasks")),
+        ["Submit CFP", "Book hotel"]
+    );
+    let trash = vault.trash().expect("trash");
+    assert_eq!(trash.events, []);
+    assert_eq!(
+        trash
+            .tasks
+            .iter()
+            .map(|task| task.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Deleted earlier"],
+        "a task deleted before the event stays deleted"
+    );
+}
+
+#[test]
+fn a_task_restored_after_its_event_was_deleted_comes_back_unlinked() {
+    let (_dir, mut vault) = vault();
+    let event = add_event(&mut vault, "Meetup", None, when("2026-12-16", "2026-12-16"));
+    let task = add_task(&mut vault, "Bring stickers", None, Some(&event.id));
+    vault.delete_task(&task.id).expect("delete task");
+    vault.delete_event(&event.id).expect("delete event");
+
+    vault.restore_task(&task.id).expect("restore task");
+    assert_eq!(vault.task(&task.id).expect("task").event_id, None);
+
+    // Bringing the event back later does not re-attach it.
+    vault.restore_event(&event.id).expect("restore event");
+    assert_eq!(vault.event(&event.id).expect("event").task_count, 0);
+}
+
+#[test]
+fn deleting_a_scope_takes_its_events_and_their_tasks() {
+    let (_dir, mut vault) = vault();
+    let speaking = vault.create_scope("Speaking").expect("scope");
+    let conference = add_event(
+        &mut vault,
+        "RustConf",
+        Some(&speaking),
+        when("2026-12-16", "2026-12-18"),
+    );
+    // Linked to the event but kept in the Inbox.
+    let cfp = add_task(
+        &mut vault,
+        "Submit CFP",
+        Some("2026-12-15"),
+        Some(&conference.id),
+    );
+    assert_eq!(cfp.scope_id, INBOX_SCOPE_ID);
+    vault
+        .create_task(&NewTask {
+            title: "Update bio".into(),
+            scope_id: Some(speaking.clone()),
+            ..NewTask::default()
+        })
+        .expect("create");
+    let scope = vault
+        .scopes()
+        .expect("scopes")
+        .into_iter()
+        .find(|scope| scope.id == speaking)
+        .expect("the scope");
+    assert_eq!((scope.open_tasks, scope.events), (1, 1));
+
+    assert_eq!(
+        vault.delete_scope(&speaking).expect("delete scope"),
+        Removed {
+            tasks: 2,
+            events: 1
+        }
+    );
+    assert_eq!(vault.events().expect("events"), []);
+    let trash = vault.trash().expect("trash");
+    let trashed = trash.scopes.first().expect("the scope");
+    assert_eq!((trashed.task_count, trashed.event_count), (2, 1));
+    assert_eq!(trash.events, [], "counted on the scope, not listed again");
+    assert_eq!(trash.tasks, []);
+
+    vault.restore_scope(&speaking).expect("restore scope");
+    let restored = vault.event(&conference.id).expect("event");
+    assert_eq!(
+        (restored.scope_id.as_str(), restored.task_count),
+        (speaking.as_str(), 1)
+    );
+    assert_eq!(
+        vault.task(&cfp.id).expect("task").event_title.as_deref(),
+        Some("RustConf")
+    );
+}
+
+#[test]
+fn an_event_restored_after_its_scope_was_deleted_returns_to_the_inbox() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_scope("Work").expect("scope");
+    let event = add_event(
+        &mut vault,
+        "Offsite",
+        Some(&work),
+        when("2026-12-16", "2026-12-16"),
+    );
+    vault.delete_event(&event.id).expect("delete event");
+    vault.delete_scope(&work).expect("delete scope");
+
+    vault.restore_event(&event.id).expect("restore");
+    assert_eq!(
+        vault.event(&event.id).expect("event").scope_id,
+        INBOX_SCOPE_ID
+    );
+}
+
+#[test]
+fn a_deleted_event_is_erased_after_thirty_days() {
+    let (_dir, mut vault) = vault();
+    let event = vault
+        .create_event(&NewEvent {
+            title: "Secret meeting".into(),
+            when: when("2026-12-16 10:00", "2026-12-16 11:00"),
+            location: Some("Secret place".into()),
+            notes: Some("Secret agenda".into()),
+            ..NewEvent::default()
+        })
+        .expect("create");
+    add_task(&mut vault, "Secret prep", None, Some(&event.id));
+    vault.delete_event(&event.id).expect("delete");
+
+    vault.set_now(Some(at("2027-01-20T10:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(vault.purge_expired().expect("purge"), 2);
+    let trash = vault.trash().expect("trash");
+    assert_eq!((trash.events.len(), trash.tasks.len()), (0, 0));
+    assert!(matches!(
+        vault.restore_event(&event.id),
+        Err(Error::NotFound("event"))
+    ));
+}

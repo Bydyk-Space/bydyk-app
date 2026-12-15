@@ -17,6 +17,8 @@
   } = $props();
 
   let dialog = $state<HTMLDialogElement>();
+  // Several of these can be on the page at once, so the title's id must be unique.
+  const titleId = $props.id();
 
   $effect(() => {
     if (open && dialog && !dialog.open) dialog.showModal();
@@ -29,8 +31,8 @@
   }
 </script>
 
-<dialog bind:this={dialog} onclose={() => (open = false)} aria-labelledby="confirm-title">
-  <h2 id="confirm-title">{title}</h2>
+<dialog bind:this={dialog} onclose={() => (open = false)} aria-labelledby={titleId}>
+  <h2 id={titleId}>{title}</h2>
   <div class="body">{@render children()}</div>
   <div class="actions">
     <button class="button" type="button" onclick={() => (open = false)}>Cancel</button>
