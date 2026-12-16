@@ -1,5 +1,5 @@
 // What the calendar is showing. Kept outside the page so that going to a
-// scope and back returns to the same week or month.
+// space and back returns to the same week or month.
 
 import { localToday } from "./dates.ts";
 

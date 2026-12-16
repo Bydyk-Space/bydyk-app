@@ -47,6 +47,26 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "event type",
         sql: include_str!("../migrations/0005_event_type.sql"),
     },
+    Migration {
+        version: 6,
+        name: "feeds",
+        sql: include_str!("../migrations/0006_feeds.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "feed responses",
+        sql: include_str!("../migrations/0007_feed_responses.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "scope color",
+        sql: include_str!("../migrations/0008_scope_color.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "spaces",
+        sql: include_str!("../migrations/0009_spaces.sql"),
+    },
 ];
 
 const BACKUPS_TO_KEEP: usize = 5;

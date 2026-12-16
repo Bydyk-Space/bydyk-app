@@ -5,7 +5,7 @@ Companion to [requirements.md](requirements.md). Steps are ordered by dependency
 | Step | Name                     | Result                                                                                                  |
 | ---- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
 | 1    | Foundations              | An empty but real app: encrypted database, recovery code, typed core-to-UI bridge, CI on three systems. |
-| 2    | Scopes and tasks         | A usable task manager with the unified list.                                                            |
+| 2    | Spaces and tasks         | A usable task manager with the unified list.                                                            |
 | 3    | Events and calendar      | Own events, a month calendar, linked tasks, the conference workflow.                                    |
 | 4    | ICS overlay              | External calendars shown read-only in the list and calendar.                                            |
 | 5    | Reminders and background | Tray or menu bar presence, notifications, start at login.                                               |
@@ -19,7 +19,7 @@ Backlog after the first release, unordered: recurring tasks, subtasks, tags, pri
 
 **Status, 14 December 2026:** built, and verified on macOS. Windows and Linux are covered by the CI workflow, which has not run yet because the repository has no remote.
 
-**Done when:** on macOS, Windows and Linux, a fresh install creates an encrypted database, shows a recovery code, reopens without any prompt, and displays the seeded Inbox scope fetched through a typed command. Removing the keychain entry and entering the recovery code restores access. CI is green on all three systems.
+**Done when:** on macOS, Windows and Linux, a fresh install creates an encrypted database, shows a recovery code, reopens without any prompt, and displays the seeded Inbox space fetched through a typed command. Removing the keychain entry and entering the recovery code restores access. CI is green on all three systems.
 
 ### Technical decisions
 
@@ -37,7 +37,7 @@ Confirmed 14 December 2026.
 | Key layout           | One root key; the database key and the sync key are derived from it                  | A single recovery code covers both the local file and synced content.                                                     |
 | Recovery code format | Grouped letters and digits                                                           | Shorter to type than a word list, and nothing to ship or translate.                                                       |
 | UI components        | shadcn-svelte (Bits UI and Tailwind 4), in its default look                          | Chosen 15 December 2026 over hand-written components and plain CSS: maintained date picker, menus, dialogs and toasts.    |
-| Manual order         | Numbered positions: 0, 1, 2 and so on within a scope                                 | Chosen for simplicity. A move renumbers the rows in between, and two devices reordering at once can overwrite each other. |
+| Manual order         | Numbered positions: 0, 1, 2 and so on within a space                                 | Chosen for simplicity. A move renumbers the rows in between, and two devices reordering at once can overwrite each other. |
 | Dates and zones      | The `jiff` library; due dates stored as entered (date, optional time, optional zone) | Conversion to the user's zone happens when reading, so a moved laptop shows the right local time.                         |
 
 ### Tasks
@@ -50,25 +50,25 @@ Confirmed 14 December 2026.
 6. **Recovery code.** Show the code at first launch and require acknowledgement. A restore screen accepts the code and puts the key back in the keychain.
 7. **Migrations.** Versioned, forward-only, applied at startup, with a copy of the database taken before each upgrade.
 8. **Sync-ready conventions.** ID generation, timestamps, soft delete, device ID and the change log, written as core helpers that every later table uses. Tested here so step 2 inherits them.
-9. **Command bridge.** Typed commands and a shared error type. One end-to-end example: list scopes, returning the seeded Inbox.
-10. **App shell.** Responsive skeleton (scope sidebar, main list area), light and dark theme, settings storage.
+9. **Command bridge.** Typed commands and a shared error type. One end-to-end example: list spaces, returning the seeded Inbox.
+10. **App shell.** Responsive skeleton (space sidebar, main list area), light and dark theme, settings storage.
 11. **Tests and CI.** Core tests against temporary encrypted databases. CI on macOS, Windows and Linux: format, lint, tests, type check, build.
 12. **Logging.** Local log file with rotation. No telemetry.
 
-## Step 2: Scopes and tasks
+## Step 2: Spaces and tasks
 
 **Status, 14 December 2026:** built. The engine is covered by tests; the screens have only been checked by type checker and linter, not by automated UI tests.
 
 **Done when:** you can run your day's tasks out of Daybook.
 
-- Scopes: create, rename, reorder, delete; the built-in Inbox. Each can be switched on or off in the upcoming list.
+- Spaces: create, rename, reorder, delete; the built-in Inbox. Each can be switched on or off in the upcoming list.
 - Tasks: create, edit, complete, delete, with due date, time and zone, start date, plain-text notes.
-- Manual ordering within a scope, stored as numbered positions.
-- Unified list: overdue, today and the next seven days; scope toggles; drag to reschedule.
-- Scope view, with completed tasks on request.
+- Manual ordering within a space, stored as numbered positions.
+- Unified list: overdue, today and the next seven days; space toggles; drag to reschedule.
+- Space view, with completed tasks on request.
 - Undo prompt after completing or deleting; Trash with 30-day erasure.
 
-Left out of this step: archiving a scope (switching it off in the list covers hiding it) and keyboard shortcuts beyond normal tab and enter.
+Left out of this step: archiving a space (switching it off in the list covers hiding it) and keyboard shortcuts beyond normal tab and enter.
 
 ## Step 3: Events and calendar
 
@@ -88,12 +88,24 @@ Decided 15 December 2026: events do not repeat. Left out of this step: a day vie
 
 ## Step 4: ICS overlay
 
+**Status, 15 December 2026:** built. The engine is covered by tests, including feeds written the way Google and Outlook write them, and a real Google calendar was fetched over HTTPS and read. The screens were checked in a headless browser against a stand-in backend, not in the app's own window.
+
 **Done when:** your existing calendars appear read-only next to your own events.
 
-- Add, edit and remove subscriptions, each assigned to a scope.
-- Fetch on an interval, parse, cache for offline use; report feeds that fail.
-- Decide how repeating events in feeds are shown (Daybook has no repeat engine of its own); handle feed time zones.
-- External events in the calendar, visibly distinct and not editable.
+- Add, edit, refresh and remove subscriptions, each assigned to a space; removal is undoable.
+- Fetch every 30 minutes, on request and when added; cache for offline use; report feeds that fail and keep what was fetched before.
+- Unfold repeating events into their dates, with skipped and moved occurrences; handle feed time zones, including Windows zone names.
+- External events in the calendar, drawn as outlines to tell them from your own, and not editable.
+- The user's answer to invitations, found by their email address in the feed; declined events struck through.
+
+### Technical decisions
+
+| Choice         | Decision                                                                        | Reason                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Feed reading   | The `calcard` library, used in one module (`engine/src/ics.rs`)                 | Parsing, repeat rules and time zones in one. Its repository is archived and it depends on unmaintained `chrono`; accepted with an exception in `deny.toml`. |
+| Repeat rules   | Unfolded into one stored row per date when a feed is fetched                    | The calendar reads feed events like any others, and Daybook's own events stay without repeats.                                                              |
+| Where fetching | In the app shell, with `ureq` and the system's TLS and certificates             | The engine stays free of networking and reusable on mobile; system certificates make feeds behind a company proxy work.                                     |
+| What is synced | The subscription (name, address, space); not the fetched events or fetch status | Each device fetches for itself.                                                                                                                             |
 
 ## Step 5: Reminders and background
 

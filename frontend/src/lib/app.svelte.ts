@@ -10,11 +10,13 @@ import {
   type CommandError,
   type ErrorCode,
   type Event,
-  type Scope,
+  type ExternalEvent,
+  type Space,
   type Settings,
   type Status,
   type Task,
   type Theme,
+  type TimeFormat,
   type WeekStart,
 } from "./bindings.ts";
 
@@ -74,19 +76,24 @@ export function keepOpenForToast(event: PointerEvent) {
 /** What the task dialog is doing: changing a task, or adding one that starts from these values. */
 export type TaskEditorState =
   | { mode: "edit"; task: Task }
-  | { mode: "new"; scopeId: string | null; date: string | null; eventId?: string };
+  | { mode: "new"; spaceId: string | null; date: string | null; eventId?: string };
 
-/** What the event dialog is doing: changing an event, or adding one that starts on `date`. */
+/** What the event dialog is doing: changing an event, or adding one that starts on `date` in a space. */
 export type EventEditorState =
-  { mode: "edit"; event: Event } | { mode: "new"; date: string | null };
+  { mode: "edit"; event: Event } | { mode: "new"; date: string | null; spaceId?: string | null };
 
 class App {
   /** `null` until the first status arrives. */
   status = $state<Status | null>(null);
   /** Set when the app cannot run at all; shown instead of everything else. */
   fatal = $state<string | null>(null);
-  scopes = $state<Scope[]>([]);
-  settings = $state<Settings>({ theme: "system", weekStart: "monday", defaultZone: null });
+  spaces = $state<Space[]>([]);
+  settings = $state<Settings>({
+    theme: "system",
+    weekStart: "monday",
+    timeFormat: "twentyFourHour",
+    defaultZone: null,
+  });
   /** Held only while the user has not yet confirmed saving it. */
   recoveryCode = $state<string | null>(null);
   /** Goes up after every change to the data; views reload when it does. */
@@ -95,6 +102,10 @@ class App {
   taskEditor = $state<TaskEditorState | null>(null);
   /** Set while the event dialog is open. */
   eventEditor = $state<EventEditorState | null>(null);
+  /** The id of the space whose settings dialog is open, if any. */
+  spaceSettings = $state<string | null>(null);
+  /** The event from a calendar feed whose details are being shown, if any. */
+  externalEvent = $state<ExternalEvent | null>(null);
 
   async load() {
     if (!("__TAURI_INTERNALS__" in window)) {
@@ -140,15 +151,19 @@ class App {
     this.settings = await call(commands.setWeekStart(weekStart));
   }
 
+  async setTimeFormat(timeFormat: TimeFormat) {
+    this.settings = await call(commands.setTimeFormat(timeFormat));
+  }
+
   /** Sets the zone offered for a task's or event's time, or clears it with null. */
   async setDefaultZone(zone: string | null) {
     this.settings = await call(commands.setDefaultZone(zone));
   }
 
-  /** Reloads the scope list and tells every view to reload its data. */
+  /** Reloads the space list and tells every view to reload its data. */
   async refresh() {
     if (this.status?.state !== "ready") return;
-    this.scopes = await call(commands.listScopes());
+    this.spaces = await call(commands.listSpaces());
     this.revision += 1;
   }
 
@@ -167,11 +182,11 @@ class App {
   /** Takes a new status and, once ready, loads what the shell shows. */
   private async enter(status: Status) {
     if (status.state === "ready") {
-      const [scopes, settings] = await Promise.all([
-        call(commands.listScopes()),
+      const [spaces, settings] = await Promise.all([
+        call(commands.listSpaces()),
         call(commands.getSettings()),
       ]);
-      this.scopes = scopes;
+      this.spaces = spaces;
       this.settings = settings;
       setMode(settings.theme);
       if (!status.recoveryCodeAcknowledged && this.recoveryCode === null) {

@@ -15,7 +15,17 @@ all-features = true
 [advisories]
 # Fail on any RustSec advisory, including unmaintained crates. An exception
 # goes in `ignore` with the reason and what would let it be removed.
-ignore = []
+ignore = [
+    # chrono is flagged as unmaintained; the advisory reports no vulnerability.
+    # It comes in only through calcard, the library that reads calendar feeds
+    # (engine/src/ics.rs is the one module that uses either). calcard's own
+    # repository was archived after 0.3.14, so this will not go away by
+    # upgrading. Accepted on 15 December 2026 over the alternatives: a
+    # five-week-old jiff-based fork (calcard-next) or writing our own reader.
+    # Remove when feeds move to a maintained library without chrono; revisit
+    # at once if chrono or calcard gets a vulnerability advisory.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is used only by calcard for reading calendar feeds; unmaintained, no known vulnerability" },
+]
 
 [licenses]
 # Licences that can be combined into an MIT-licensed application. Anything not

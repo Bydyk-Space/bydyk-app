@@ -4,10 +4,12 @@
   import { onMount, type Snippet } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#lib/app.svelte.ts";
-  import { commands } from "#lib/bindings.ts";
+  import { commands, type Space } from "#lib/bindings.ts";
   import EventEditor from "#lib/components/EventEditor.svelte";
+  import ExternalEventDialog from "#lib/components/ExternalEventDialog.svelte";
   import RecoveryCode from "#lib/components/RecoveryCode.svelte";
   import Sidebar from "#lib/components/Sidebar.svelte";
+  import SpaceDialog from "#lib/components/SpaceDialog.svelte";
   import Stage from "#lib/components/Stage.svelte";
   import TaskEditor from "#lib/components/TaskEditor.svelte";
   import { Button } from "#lib/components/ui/button/index.ts";
@@ -20,6 +22,13 @@
 
   // On narrow windows the sidebar is a drawer opened from the top bar.
   let drawerOpen = $state(false);
+
+  // The space whose settings are open, kept while the dialog fades out.
+  let settingsSpace = $state<Space | undefined>(undefined);
+  $effect(() => {
+    const space = app.spaces.find((candidate) => candidate.id === app.spaceSettings);
+    if (space) settingsSpace = space;
+  });
 
   // "Today" moves on and deadlines pass while the window sits open.
   const REFRESH_MS = 60_000;
@@ -106,6 +115,18 @@
     </main>
   </div>
   <EventEditor />
+  <ExternalEventDialog />
+  {#if settingsSpace}
+    <SpaceDialog
+      bind:open={
+        () => app.spaceSettings !== null,
+        (open) => {
+          if (!open) app.spaceSettings = null;
+        }
+      }
+      space={settingsSpace}
+    />
+  {/if}
   <TaskEditor />
 {/if}
 

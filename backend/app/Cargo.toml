@@ -32,7 +32,9 @@ specta-typescript = "0.0.16"
 tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
+tauri-plugin-window-state = "2"
 tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "gzip"] }
 zeroize = "1.9.2"
 
 [dev-dependencies]

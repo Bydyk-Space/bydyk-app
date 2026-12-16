@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { addEvent, deleteEvent, saveEvent } from "#lib/actions.ts";
   import { app, call, keepOpenForToast, type EventEditorState } from "#lib/app.svelte.ts";
+  import { clockRange } from "#lib/clock.ts";
   import { commands, type ConferenceStatus, type EventType, type Task } from "#lib/bindings.ts";
   import { addDays, addMinutes, daysBetween, localToday, minutesOf } from "#lib/dates.ts";
   import { conferenceStatuses, eventTypes } from "#lib/events.ts";
@@ -25,7 +26,7 @@
   let confirmingDelete = $state(false);
 
   let title = $state("");
-  let scopeId = $state("");
+  let spaceId = $state("");
   let eventType = $state<EventType>("other");
   let startDate = $state("");
   let endDate = $state("");
@@ -73,7 +74,7 @@
     if (state.mode === "edit") {
       const event = state.event;
       title = event.title;
-      scopeId = event.scopeId;
+      spaceId = event.spaceId;
       eventType = event.eventType;
       startDate = event.when.startDate;
       endDate = event.when.endDate;
@@ -85,7 +86,7 @@
       conferenceStatus = event.conferenceStatus;
     } else {
       title = "";
-      scopeId = app.scopes.find((scope) => scope.isInbox)?.id ?? "";
+      spaceId = state.spaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
       eventType = "other";
       startDate = state.date ?? localToday();
       endDate = startDate;
@@ -173,14 +174,14 @@
             title,
             notes,
             location,
-            scopeId,
+            spaceId,
             when,
             eventType,
             conferenceStatus,
           })
         : await addEvent({
             title,
-            scopeId,
+            spaceId,
             when,
             location: location || null,
             notes: notes || null,
@@ -205,7 +206,7 @@
 
   function newTask() {
     if (eventId === null) return;
-    app.taskEditor = { mode: "new", scopeId, date: null, eventId };
+    app.taskEditor = { mode: "new", spaceId, date: null, eventId };
   }
 </script>
 
@@ -230,10 +231,10 @@
       </label>
 
       <label class="field">
-        <span class="field-label">Scope</span>
-        <NativeSelect.Root class="w-full" bind:value={scopeId}>
-          {#each app.scopes as scope (scope.id)}
-            <NativeSelect.Option value={scope.id}>{scope.name}</NativeSelect.Option>
+        <span class="field-label">Space</span>
+        <NativeSelect.Root class="w-full" bind:value={spaceId}>
+          {#each app.spaces as space (space.id)}
+            <NativeSelect.Option value={space.id}>{space.name}</NativeSelect.Option>
           {/each}
         </NativeSelect.Root>
       </label>
@@ -282,7 +283,7 @@
         {/if}
 
         {#if !allDay}
-          <ZoneChoice bind:value={zone} pinned={`${startTime}–${endTime} in ${zone}`} />
+          <ZoneChoice bind:value={zone} pinned={`${clockRange(startTime, endTime)} in ${zone}`} />
         {/if}
       </div>
 

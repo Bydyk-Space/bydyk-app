@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use engine::ids::INBOX_SCOPE_ID;
+use engine::ids::INBOX_SPACE_ID;
 use engine::keyfile::KdfParams;
 use engine::keystore::{KeyStore, MemoryKeyStore};
-use engine::settings::{Theme, WeekStart};
+use engine::settings::{Theme, TimeFormat, WeekStart};
 use engine::{Error, Status, Unlock, Vault, db};
 use serde_json::json;
 
@@ -59,7 +59,7 @@ fn first_launch_to_recovery() {
             needs_passphrase: false
         }
     );
-    assert!(matches!(vault.scopes(), Err(Error::Locked)));
+    assert!(matches!(vault.spaces(), Err(Error::Locked)));
 
     // Setting up creates an encrypted database and hands back the recovery code.
     let code = vault.create(None).expect("create");
@@ -74,11 +74,11 @@ fn first_launch_to_recovery() {
     assert_eq!(vault.recovery_code().expect("code"), code);
 
     // The seeded Inbox is there.
-    let scopes = vault.scopes().expect("scopes");
-    assert_eq!(scopes.len(), 1);
-    assert_eq!(scopes[0].id, INBOX_SCOPE_ID);
-    assert_eq!(scopes[0].name, "Inbox");
-    assert!(scopes[0].is_inbox);
+    let spaces = vault.spaces().expect("spaces");
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(spaces[0].id, INBOX_SPACE_ID);
+    assert_eq!(spaces[0].name, "Inbox");
+    assert!(spaces[0].is_inbox);
 
     vault.acknowledge_recovery_code().expect("acknowledge");
     drop(vault);
@@ -91,7 +91,7 @@ fn first_launch_to_recovery() {
             recovery_code_acknowledged: true
         }
     );
-    assert_eq!(vault.scopes().expect("scopes").len(), 1);
+    assert_eq!(vault.spaces().expect("spaces").len(), 1);
     drop(vault);
 
     // Losing the keychain entry locks the vault...
@@ -104,7 +104,7 @@ fn first_launch_to_recovery() {
             needs_passphrase: false
         }
     );
-    assert!(matches!(vault.scopes(), Err(Error::Locked)));
+    assert!(matches!(vault.spaces(), Err(Error::Locked)));
 
     // ...a mistyped code is rejected, and so is a valid code for another vault...
     assert!(matches!(
@@ -128,7 +128,7 @@ fn first_launch_to_recovery() {
     vault
         .unlock_with_recovery_code(&code.to_lowercase(), None)
         .expect("unlock");
-    assert_eq!(vault.scopes().expect("scopes")[0].name, "Inbox");
+    assert_eq!(vault.spaces().expect("spaces")[0].name, "Inbox");
     drop(vault);
 
     let vault = machine.launch();
@@ -175,7 +175,7 @@ fn without_a_keychain_a_passphrase_protects_the_key() {
     vault
         .unlock_with_passphrase("correct horse")
         .expect("unlock");
-    assert_eq!(vault.scopes().expect("scopes").len(), 1);
+    assert_eq!(vault.spaces().expect("spaces").len(), 1);
     drop(vault);
 
     // A forgotten passphrase is replaced using the recovery code.
@@ -284,6 +284,26 @@ fn the_default_time_zone_is_checked_saved_and_can_be_cleared() {
 }
 
 #[test]
+fn times_are_written_in_24_hour_form_until_changed() {
+    let machine = Machine::with_keychain();
+    let mut vault = machine.launch();
+    vault.create(None).expect("create");
+    assert_eq!(
+        vault.settings().expect("settings").time_format,
+        TimeFormat::TwentyFourHour
+    );
+
+    let saved = vault.set_time_format(TimeFormat::TwelveHour).expect("set");
+    assert_eq!(saved.time_format, TimeFormat::TwelveHour);
+    drop(vault);
+
+    assert_eq!(
+        machine.launch().settings().expect("settings").time_format,
+        TimeFormat::TwelveHour
+    );
+}
+
+#[test]
 fn the_week_starts_on_monday_until_changed() {
     let machine = Machine::with_keychain();
     let mut vault = machine.launch();
@@ -310,30 +330,30 @@ fn edits_go_through_the_change_log_and_persist() {
     vault.create(None).expect("create");
 
     vault
-        .write(|w| w.set("scopes", INBOX_SCOPE_ID, &[("name", json!("In tray"))]))
+        .write(|w| w.set("spaces", INBOX_SPACE_ID, &[("name", json!("In tray"))]))
         .expect("rename");
-    assert_eq!(vault.scopes().expect("scopes")[0].name, "In tray");
+    assert_eq!(vault.spaces().expect("spaces")[0].name, "In tray");
 
     // A failed edit leaves nothing behind.
     let failed = vault.write(|w| {
-        w.set("scopes", INBOX_SCOPE_ID, &[("name", json!("half done"))])?;
-        w.set("scopes", INBOX_SCOPE_ID, &[("no_such_column", json!(1))])
+        w.set("spaces", INBOX_SPACE_ID, &[("name", json!("half done"))])?;
+        w.set("spaces", INBOX_SPACE_ID, &[("no_such_column", json!(1))])
     });
     assert!(failed.is_err());
-    assert_eq!(vault.scopes().expect("scopes")[0].name, "In tray");
+    assert_eq!(vault.spaces().expect("spaces")[0].name, "In tray");
 
-    // A soft-deleted scope disappears from the list and comes back on restore.
+    // A soft-deleted space disappears from the list and comes back on restore.
     vault
-        .write(|w| w.delete("scopes", INBOX_SCOPE_ID))
+        .write(|w| w.delete("spaces", INBOX_SPACE_ID))
         .expect("delete");
-    assert_eq!(vault.scopes().expect("scopes"), []);
+    assert_eq!(vault.spaces().expect("spaces"), []);
     vault
-        .write(|w| w.restore("scopes", INBOX_SCOPE_ID))
+        .write(|w| w.restore("spaces", INBOX_SPACE_ID))
         .expect("restore");
     drop(vault);
 
     let vault = machine.launch();
-    assert_eq!(vault.scopes().expect("scopes")[0].name, "In tray");
+    assert_eq!(vault.spaces().expect("spaces")[0].name, "In tray");
 }
 
 /// What the first users of a new version go through: a database made by the
@@ -355,6 +375,7 @@ fn a_database_from_the_previous_version_is_upgraded_and_backed_up() {
         let mut conn = db::open(&db_path, &key.database_key()).expect("open");
         migrations::migrate_with(&mut conn, &db_path, &backups, &MIGRATIONS[..1])
             .expect("schema 1");
+        // Spaces were called scopes until schema 9.
         conn.execute("UPDATE scopes SET name = 'In tray'", [])
             .expect("rename");
     }
@@ -362,8 +383,8 @@ fn a_database_from_the_previous_version_is_upgraded_and_backed_up() {
 
     let mut vault = machine.launch();
     assert!(matches!(vault.status(), Status::Ready { .. }));
-    let scopes = vault.scopes().expect("scopes");
-    let inbox = scopes.first().expect("the Inbox");
+    let spaces = vault.spaces().expect("spaces");
+    let inbox = spaces.first().expect("the Inbox");
     assert_eq!((inbox.name.as_str(), inbox.open_tasks), ("In tray", 0));
     vault
         .create_task(&engine::tasks::NewTask {

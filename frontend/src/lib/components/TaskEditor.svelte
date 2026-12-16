@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { addTask, deleteTask, saveTask } from "#lib/actions.ts";
   import { app, call, keepOpenForToast, type TaskEditorState } from "#lib/app.svelte.ts";
+  import { clock } from "#lib/clock.ts";
   import { commands, type Event } from "#lib/bindings.ts";
   import { localToday } from "#lib/dates.ts";
   import { eventDates } from "#lib/events.ts";
@@ -21,7 +22,7 @@
 
   let title = $state("");
   let notes = $state("");
-  let scopeId = $state("");
+  let spaceId = $state("");
   let date = $state("");
   let time = $state("");
   let zone = $state("");
@@ -51,7 +52,7 @@
       const task = state.task;
       title = task.title;
       notes = task.notes;
-      scopeId = task.scopeId;
+      spaceId = task.spaceId;
       date = task.due?.date ?? "";
       time = task.due?.time ?? "";
       zone = task.due?.zone ?? "";
@@ -60,7 +61,7 @@
     } else {
       title = "";
       notes = "";
-      scopeId = state.scopeId ?? app.scopes.find((scope) => scope.isInbox)?.id ?? "";
+      spaceId = state.spaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
       date = state.date ?? "";
       time = "";
       zone = "";
@@ -100,14 +101,14 @@
         ? await saveTask(state.task.id, {
             title,
             notes,
-            scopeId,
+            spaceId,
             due,
             startDate: startDate || null,
             eventId: eventId || null,
           })
         : await addTask({
             title,
-            scopeId,
+            spaceId,
             due,
             startDate: startDate || null,
             notes: notes || null,
@@ -146,10 +147,10 @@
       </label>
 
       <label class="field">
-        <span class="field-label">Scope</span>
-        <NativeSelect.Root class="w-full" bind:value={scopeId}>
-          {#each app.scopes as scope (scope.id)}
-            <NativeSelect.Option value={scope.id}>{scope.name}</NativeSelect.Option>
+        <span class="field-label">Space</span>
+        <NativeSelect.Root class="w-full" bind:value={spaceId}>
+          {#each app.spaces as space (space.id)}
+            <NativeSelect.Option value={space.id}>{space.name}</NativeSelect.Option>
           {/each}
         </NativeSelect.Root>
       </label>
@@ -161,7 +162,7 @@
           <TimeField bind:value={() => time, setTime} label="Due time" />
         </div>
         {#if date && time}
-          <ZoneChoice bind:value={zone} pinned={`Due at ${time} in ${zone}`} />
+          <ZoneChoice bind:value={zone} pinned={`Due at ${clock(time)} in ${zone}`} />
         {/if}
       </div>
 

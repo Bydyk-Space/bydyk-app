@@ -29,9 +29,10 @@ pub struct TableSpec {
 /// placed into SQL text, so nothing outside this list is ever accepted.
 pub const SYNCED_TABLES: &[TableSpec] = &[
     TableSpec {
-        name: "scopes",
+        name: "spaces",
         columns: &[
             "name",
+            "color",
             "position",
             "created_at",
             "deleted_at",
@@ -42,7 +43,7 @@ pub const SYNCED_TABLES: &[TableSpec] = &[
     TableSpec {
         name: "tasks",
         columns: &[
-            "scope_id",
+            "space_id",
             "title",
             "notes",
             "due_date",
@@ -59,9 +60,22 @@ pub const SYNCED_TABLES: &[TableSpec] = &[
         ],
     },
     TableSpec {
+        name: "feeds",
+        columns: &[
+            "space_id",
+            "name",
+            "url",
+            "email",
+            "created_at",
+            "deleted_at",
+            "deletion_id",
+            "purged_at",
+        ],
+    },
+    TableSpec {
         name: "events",
         columns: &[
-            "scope_id",
+            "space_id",
             "title",
             "notes",
             "location",
@@ -321,7 +335,7 @@ mod tests {
         fn row(&self) -> Option<(String, Option<i64>, Option<i64>)> {
             self.conn
                 .query_row(
-                    "SELECT name, created_at, deleted_at FROM scopes WHERE id = ?1",
+                    "SELECT name, created_at, deleted_at FROM spaces WHERE id = ?1",
                     [ROW],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
@@ -335,7 +349,7 @@ mod tests {
         let mut device = Device::new(A);
         device.write(|w| {
             w.set(
-                "scopes",
+                "spaces",
                 ROW,
                 &[("name", json!("Work")), ("created_at", json!(5))],
             )
@@ -352,14 +366,14 @@ mod tests {
     #[test]
     fn delete_is_soft_and_can_be_undone() {
         let mut device = Device::new(A);
-        device.write(|w| w.set("scopes", ROW, &[("name", json!("Work"))]));
+        device.write(|w| w.set("spaces", ROW, &[("name", json!("Work"))]));
 
-        device.write(|w| w.delete("scopes", ROW));
+        device.write(|w| w.delete("spaces", ROW));
         let (name, _, deleted_at) = device.row().expect("the row is still there");
         assert_eq!(name, "Work");
         assert!(deleted_at.is_some());
 
-        device.write(|w| w.restore("scopes", ROW));
+        device.write(|w| w.restore("spaces", ROW));
         assert_eq!(device.row().expect("row").2, None);
     }
 
@@ -375,17 +389,17 @@ mod tests {
         );
         assert!(
             writer
-                .set("scopes", ROW, &[("id", json!("other"))])
+                .set("spaces", ROW, &[("id", json!("other"))])
                 .is_err()
         );
         assert!(
             writer
-                .set("scopes; DROP TABLE scopes", ROW, &[("name", json!("x"))])
+                .set("spaces; DROP TABLE spaces", ROW, &[("name", json!("x"))])
                 .is_err()
         );
         assert!(
             writer
-                .set("scopes", ROW, &[("name", json!(["a"]))])
+                .set("spaces", ROW, &[("name", json!(["a"]))])
                 .is_err()
         );
     }
@@ -396,15 +410,15 @@ mod tests {
         let mut b = Device::new(B);
         a.write(|w| {
             w.set(
-                "scopes",
+                "spaces",
                 ROW,
                 &[("name", json!("Work")), ("created_at", json!(1))],
             )
         });
         b.receive(&a.log());
 
-        a.write(|w| w.set("scopes", ROW, &[("name", json!("Work (renamed on A)"))]));
-        b.write(|w| w.set("scopes", ROW, &[("created_at", json!(99))]));
+        a.write(|w| w.set("spaces", ROW, &[("name", json!("Work (renamed on A)"))]));
+        b.write(|w| w.set("spaces", ROW, &[("created_at", json!(99))]));
 
         let (from_a, from_b) = (a.log(), b.log());
         a.receive(&from_b);
@@ -419,10 +433,10 @@ mod tests {
     fn the_later_edit_to_the_same_field_wins_in_any_arrival_order() {
         let mut a = Device::new(A);
         let mut b = Device::new(B);
-        a.write(|w| w.set("scopes", ROW, &[("name", json!("first"))]));
+        a.write(|w| w.set("spaces", ROW, &[("name", json!("first"))]));
         b.receive(&a.log());
         // B has seen A's edit, so B's edit is stamped after it.
-        b.write(|w| w.set("scopes", ROW, &[("name", json!("second"))]));
+        b.write(|w| w.set("spaces", ROW, &[("name", json!("second"))]));
 
         let changes = b.log();
         let mut in_order = Device::new(A);
@@ -439,7 +453,7 @@ mod tests {
     #[test]
     fn receiving_the_same_change_twice_is_harmless() {
         let mut a = Device::new(A);
-        a.write(|w| w.set("scopes", ROW, &[("name", json!("Work"))]));
+        a.write(|w| w.set("spaces", ROW, &[("name", json!("Work"))]));
         let changes = a.log();
 
         let mut b = Device::new(B);
@@ -452,11 +466,11 @@ mod tests {
     fn a_delete_on_one_device_and_an_edit_on_another_merge() {
         let mut a = Device::new(A);
         let mut b = Device::new(B);
-        a.write(|w| w.set("scopes", ROW, &[("name", json!("Work"))]));
+        a.write(|w| w.set("spaces", ROW, &[("name", json!("Work"))]));
         b.receive(&a.log());
 
-        a.write(|w| w.delete("scopes", ROW));
-        b.write(|w| w.set("scopes", ROW, &[("name", json!("Renamed"))]));
+        a.write(|w| w.delete("spaces", ROW));
+        b.write(|w| w.set("spaces", ROW, &[("name", json!("Renamed"))]));
         let (from_a, from_b) = (a.log(), b.log());
         a.receive(&from_b);
         b.receive(&from_a);
@@ -472,7 +486,7 @@ mod tests {
     #[test]
     fn the_clock_restarts_after_the_log() {
         let mut device = Device::new(A);
-        device.write(|w| w.set("scopes", ROW, &[("name", json!("Work"))]));
+        device.write(|w| w.set("spaces", ROW, &[("name", json!("Work"))]));
         let latest = latest_stamp(&device.conn).expect("query").expect("a stamp");
         assert_eq!(latest, device.log()[0].hlc);
 

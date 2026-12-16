@@ -1,5 +1,6 @@
 <script lang="ts">
   import XIcon from "@lucide/svelte/icons/x";
+  import { app } from "#lib/app.svelte.ts";
   import * as NativeSelect from "./ui/native-select/index.ts";
   import { Button } from "./ui/button/index.ts";
 
@@ -10,7 +11,7 @@
     label,
     required = false,
   }: {
-    /** `HH:MM` in 24-hour form, or "" for none. */
+    /** `HH:MM` in 24-hour form, or "" for none, whatever form is shown. */
     value: string;
     label: string;
     /** The time cannot be cleared. */
@@ -19,7 +20,13 @@
 
   const NONE = "";
   const two = (n: number) => String(n).padStart(2, "0");
+  // The hours are always kept in 24-hour form; with am and pm chosen in
+  // Settings they are only labelled differently ("3 pm" for 15).
   const hours = Array.from({ length: 24 }, (_, hour) => two(hour));
+  const hourLabel = (hour: string) =>
+    app.settings.timeFormat === "twelveHour"
+      ? `${Number(hour) % 12 || 12} ${Number(hour) < 12 ? "am" : "pm"}`
+      : hour;
   const minutes = Array.from({ length: 60 }, (_, minute) => two(minute));
 
   let hour = $derived(value.slice(0, 2));
@@ -40,7 +47,7 @@
       <NativeSelect.Option value={NONE}>--</NativeSelect.Option>
     {/if}
     {#each hours as option (option)}
-      <NativeSelect.Option value={option}>{option}</NativeSelect.Option>
+      <NativeSelect.Option value={option}>{hourLabel(option)}</NativeSelect.Option>
     {/each}
   </NativeSelect.Root>
   <span aria-hidden="true">:</span>

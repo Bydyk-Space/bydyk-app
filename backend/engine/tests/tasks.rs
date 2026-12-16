@@ -1,13 +1,13 @@
-//! Scopes, tasks, how tasks show in the calendar, and the Trash, driven
+//! Spaces, tasks, how tasks show in the calendar, and the Trash, driven
 //! through the vault.
 
 #![expect(clippy::expect_used, reason = "tests fail by panicking")]
 
 use engine::agenda::Entry;
 use engine::dates::{Due, Now};
-use engine::ids::INBOX_SCOPE_ID;
+use engine::ids::INBOX_SPACE_ID;
 use engine::keystore::MemoryKeyStore;
-use engine::scopes::Removed;
+use engine::spaces::Removed;
 use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::{Error, Vault};
 
@@ -51,11 +51,11 @@ fn due_at(date: &str, time: &str, zone: Option<&str>) -> Option<Due> {
     })
 }
 
-fn add(vault: &mut Vault, title: &str, scope: Option<&str>, due: Option<Due>) -> Task {
+fn add(vault: &mut Vault, title: &str, space: Option<&str>, due: Option<Due>) -> Task {
     vault
         .create_task(&NewTask {
             title: title.into(),
-            scope_id: scope.map(Into::into),
+            space_id: space.map(Into::into),
             due,
             ..NewTask::default()
         })
@@ -66,7 +66,7 @@ fn edit_of(task: &Task) -> TaskEdit {
     TaskEdit {
         title: task.title.clone(),
         notes: task.notes.clone(),
-        scope_id: task.scope_id.clone(),
+        space_id: task.space_id.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
         event_id: task.event_id.clone(),
@@ -92,6 +92,7 @@ fn day(vault: &Vault, date: &str) -> Vec<String> {
         .map(|entry| match entry {
             Entry::Task { task } => task.title.clone(),
             Entry::Event { event, .. } => event.title.clone(),
+            Entry::External { event, .. } => event.title.clone(),
         })
         .collect()
 }
@@ -129,7 +130,7 @@ fn the_calendar_puts_each_task_on_its_due_day() {
         .flat_map(|day| &day.entries)
         .filter_map(|entry| match entry {
             Entry::Task { task } => Some((task.title.clone(), task.overdue)),
-            Entry::Event { .. } => None,
+            Entry::Event { .. } | Entry::External { .. } => None,
         })
         .filter(|(_, overdue)| *overdue)
         .collect();
@@ -144,10 +145,10 @@ fn the_calendar_puts_each_task_on_its_due_day() {
 }
 
 #[test]
-fn a_day_lists_timed_tasks_first_then_untimed_by_scope_in_manual_order() {
+fn a_day_lists_timed_tasks_first_then_untimed_by_space_in_manual_order() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
-    let home = vault.create_scope("Home").expect("scope");
+    let work = vault.create_space("Work").expect("space");
+    let home = vault.create_space("Home").expect("space");
     let today = "2026-12-14";
 
     add(&mut vault, "home 1", Some(&home), due(today));
@@ -168,7 +169,7 @@ fn a_day_lists_timed_tasks_first_then_untimed_by_scope_in_manual_order() {
     );
     // Manual order within Work: "work 2" moves above "work 1".
     vault.move_task(&work_2.id, None).expect("to the end first");
-    let first_in_work = vault.scope_tasks(&work, false).expect("tasks");
+    let first_in_work = vault.space_tasks(&work, false).expect("tasks");
     let top = first_in_work.first().expect("a task");
     vault.move_task(&work_2.id, Some(&top.id)).expect("move up");
 
@@ -240,9 +241,9 @@ fn a_deferred_task_stays_out_of_the_calendar_until_its_start_date() {
     assert!(task.deferred);
     assert_eq!(day(&vault, "2026-12-16"), [] as [&str; 0]);
 
-    // It is still in its scope.
+    // It is still in its space.
     assert_eq!(
-        titles(&vault.scope_tasks(INBOX_SCOPE_ID, false).expect("tasks")),
+        titles(&vault.space_tasks(INBOX_SPACE_ID, false).expect("tasks")),
         ["later"]
     );
 
@@ -251,31 +252,31 @@ fn a_deferred_task_stays_out_of_the_calendar_until_its_start_date() {
 }
 
 #[test]
-fn switching_a_scope_off_removes_its_tasks_from_the_calendar() {
+fn switching_a_space_off_removes_its_tasks_from_the_calendar() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     add(&mut vault, "inbox task", None, due("2026-12-14"));
     add(&mut vault, "work task", Some(&work), due("2026-12-14"));
 
-    vault.set_scope_visible(&work, false).expect("hide");
+    vault.set_space_visible(&work, false).expect("hide");
     assert_eq!(day(&vault, "2026-12-14"), ["inbox task"]);
-    let scopes = vault.scopes().expect("scopes");
+    let spaces = vault.spaces().expect("spaces");
     assert_eq!(
-        scopes
+        spaces
             .iter()
             .map(|s| (s.name.as_str(), s.visible))
             .collect::<Vec<_>>(),
         [("Inbox", true), ("Work", false)]
     );
 
-    vault.set_scope_visible(&work, true).expect("show");
+    vault.set_space_visible(&work, true).expect("show");
     assert_eq!(day(&vault, "2026-12-14"), ["inbox task", "work task"]);
 }
 
 #[test]
-fn editing_changes_every_field_and_moving_scope_joins_the_end() {
+fn editing_changes_every_field_and_moving_space_joins_the_end() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     add(&mut vault, "already in work", Some(&work), None);
     let task = add(&mut vault, "draft", None, None);
 
@@ -285,7 +286,7 @@ fn editing_changes_every_field_and_moving_scope_joins_the_end() {
             &TaskEdit {
                 title: "  Write abstract  ".into(),
                 notes: "Use the **2025** talk as a base.".into(),
-                scope_id: work.clone(),
+                space_id: work.clone(),
                 due: due_at("2026-12-20", "17:00", Some("Europe/Kyiv")),
                 start_date: Some("2026-12-10".into()),
                 event_id: None,
@@ -295,17 +296,17 @@ fn editing_changes_every_field_and_moving_scope_joins_the_end() {
 
     assert_eq!(edited.title, "Write abstract", "titles are trimmed");
     assert_eq!(edited.notes, "Use the **2025** talk as a base.");
-    assert_eq!(edited.scope_id, work);
+    assert_eq!(edited.space_id, work);
     assert_eq!(edited.start_date.as_deref(), Some("2026-12-10"));
     assert_eq!(
         edited.due,
         due_at("2026-12-20", "17:00", Some("Europe/Kyiv"))
     );
     assert_eq!(
-        titles(&vault.scope_tasks(&work, false).expect("tasks")),
+        titles(&vault.space_tasks(&work, false).expect("tasks")),
         ["already in work", "Write abstract"]
     );
-    assert_eq!(vault.scope_tasks(INBOX_SCOPE_ID, false).expect("tasks"), []);
+    assert_eq!(vault.space_tasks(INBOX_SPACE_ID, false).expect("tasks"), []);
 
     // Clearing the due date clears the time and zone with it.
     let mut edit = edit_of(&edited);
@@ -319,11 +320,11 @@ fn editing_changes_every_field_and_moving_scope_joins_the_end() {
 #[test]
 fn a_task_can_be_created_with_every_field_at_once() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     let task = vault
         .create_task(&NewTask {
             title: "Prepare slides".into(),
-            scope_id: Some(work.clone()),
+            space_id: Some(work.clone()),
             due: due_at("2026-12-18", "09:00", None),
             start_date: Some("2026-12-16".into()),
             notes: Some("Reuse the *intro* from last year.".into()),
@@ -331,7 +332,7 @@ fn a_task_can_be_created_with_every_field_at_once() {
         })
         .expect("create");
 
-    assert_eq!(task.scope_id, work);
+    assert_eq!(task.space_id, work);
     assert_eq!(task.due, due_at("2026-12-18", "09:00", None));
     assert_eq!(task.start_date.as_deref(), Some("2026-12-16"));
     assert_eq!(task.notes, "Reuse the *intro* from last year.");
@@ -349,9 +350,9 @@ fn a_task_can_be_created_with_every_field_at_once() {
 fn invalid_input_is_refused_and_changes_nothing() {
     let (_dir, mut vault) = vault();
     let task = add(&mut vault, "real", None, due("2026-12-14"));
-    let new = |title: &str, scope: Option<&str>, due: Option<Due>| NewTask {
+    let new = |title: &str, space: Option<&str>, due: Option<Due>| NewTask {
         title: title.into(),
-        scope_id: scope.map(Into::into),
+        space_id: space.map(Into::into),
         due,
         ..NewTask::default()
     };
@@ -359,7 +360,7 @@ fn invalid_input_is_refused_and_changes_nothing() {
     assert!(vault.create_task(&new("   ", None, None)).is_err());
     assert!(
         vault
-            .create_task(&new("x", Some("no-such-scope"), None))
+            .create_task(&new("x", Some("no-such-space"), None))
             .is_err()
     );
     assert!(
@@ -393,20 +394,20 @@ fn invalid_input_is_refused_and_changes_nothing() {
     ));
 
     assert_eq!(
-        titles(&vault.scope_tasks(INBOX_SCOPE_ID, true).expect("tasks")),
+        titles(&vault.space_tasks(INBOX_SPACE_ID, true).expect("tasks")),
         ["real"]
     );
 }
 
 #[test]
-fn tasks_can_be_reordered_within_their_scope() {
+fn tasks_can_be_reordered_within_their_space() {
     let (_dir, mut vault) = vault();
     let a = add(&mut vault, "a", None, None);
     let b = add(&mut vault, "b", None, None);
     let c = add(&mut vault, "c", None, None);
     let order = |vault: &Vault| -> Vec<String> {
         vault
-            .scope_tasks(INBOX_SCOPE_ID, false)
+            .space_tasks(INBOX_SPACE_ID, false)
             .expect("tasks")
             .into_iter()
             .map(|task| task.title)
@@ -455,13 +456,13 @@ fn completing_hides_a_task_and_can_be_undone() {
     let task = add(&mut vault, "pay invoice", None, due("2026-12-14"));
 
     vault.set_task_completed(&task.id, true).expect("complete");
-    assert_eq!(vault.scope_tasks(INBOX_SCOPE_ID, false).expect("tasks"), []);
-    let all = vault.scope_tasks(INBOX_SCOPE_ID, true).expect("tasks");
+    assert_eq!(vault.space_tasks(INBOX_SPACE_ID, false).expect("tasks"), []);
+    let all = vault.space_tasks(INBOX_SPACE_ID, true).expect("tasks");
     assert!(all.first().expect("a task").completed);
     assert_eq!(
         vault
-            .scopes()
-            .expect("scopes")
+            .spaces()
+            .expect("spaces")
             .first()
             .expect("inbox")
             .open_tasks,
@@ -472,8 +473,8 @@ fn completing_hides_a_task_and_can_be_undone() {
     assert_eq!(day(&vault, "2026-12-14"), ["pay invoice"]);
     assert_eq!(
         vault
-            .scopes()
-            .expect("scopes")
+            .spaces()
+            .expect("spaces")
             .first()
             .expect("inbox")
             .open_tasks,
@@ -507,25 +508,26 @@ fn a_deleted_task_goes_to_the_trash_and_can_be_restored() {
 }
 
 #[test]
-fn deleting_a_scope_takes_its_tasks_and_restoring_brings_back_exactly_those() {
+fn deleting_a_space_takes_its_tasks_and_restoring_brings_back_exactly_those() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     add(&mut vault, "keep 1", Some(&work), None);
     add(&mut vault, "keep 2", Some(&work), due("2026-12-14"));
     let earlier = add(&mut vault, "deleted earlier", Some(&work), None);
     vault.delete_task(&earlier.id).expect("delete one first");
 
     assert_eq!(
-        vault.delete_scope(&work).expect("delete scope"),
+        vault.delete_space(&work).expect("delete space"),
         Removed {
             tasks: 2,
-            events: 0
+            events: 0,
+            feeds: 0
         }
     );
     assert_eq!(
         vault
-            .scopes()
-            .expect("scopes")
+            .spaces()
+            .expect("spaces")
             .iter()
             .map(|s| s.name.as_str())
             .collect::<Vec<_>>(),
@@ -533,11 +535,11 @@ fn deleting_a_scope_takes_its_tasks_and_restoring_brings_back_exactly_those() {
     );
     assert_eq!(day(&vault, "2026-12-14"), [] as [&str; 0]);
 
-    // The Trash shows the scope once, with its task count, and the task that
+    // The Trash shows the space once, with its task count, and the task that
     // was deleted on its own separately.
     let trash = vault.trash().expect("trash");
-    let scope = trash.scopes.first().expect("the scope");
-    assert_eq!((scope.name.as_str(), scope.task_count), ("Work", 2));
+    let space = trash.spaces.first().expect("the space");
+    assert_eq!((space.name.as_str(), space.task_count), ("Work", 2));
     assert_eq!(
         trash
             .tasks
@@ -547,9 +549,9 @@ fn deleting_a_scope_takes_its_tasks_and_restoring_brings_back_exactly_those() {
         ["deleted earlier"]
     );
 
-    vault.restore_scope(&work).expect("restore scope");
+    vault.restore_space(&work).expect("restore space");
     assert_eq!(
-        titles(&vault.scope_tasks(&work, false).expect("tasks")),
+        titles(&vault.space_tasks(&work, false).expect("tasks")),
         ["keep 1", "keep 2"]
     );
     assert_eq!(
@@ -561,67 +563,123 @@ fn deleting_a_scope_takes_its_tasks_and_restoring_brings_back_exactly_those() {
             .map(|t| t.title.as_str())
             .collect::<Vec<_>>(),
         ["deleted earlier"],
-        "a task deleted before the scope stays deleted"
+        "a task deleted before the space stays deleted"
     );
 }
 
 #[test]
-fn restoring_a_task_whose_scope_is_gone_puts_it_in_the_inbox() {
+fn restoring_a_task_whose_space_is_gone_puts_it_in_the_inbox() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     let task = add(&mut vault, "orphan", Some(&work), None);
     vault.delete_task(&task.id).expect("delete task");
-    vault.delete_scope(&work).expect("delete scope");
+    vault.delete_space(&work).expect("delete space");
 
     vault.restore_task(&task.id).expect("restore");
-    assert_eq!(vault.task(&task.id).expect("task").scope_id, INBOX_SCOPE_ID);
+    assert_eq!(vault.task(&task.id).expect("task").space_id, INBOX_SPACE_ID);
 }
 
 #[test]
-fn scopes_are_named_ordered_and_the_inbox_is_protected() {
+fn each_space_has_a_color_of_its_own_until_they_run_out() {
+    use engine::spaces::Color;
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("  Work ").expect("scope");
-    let home = vault.create_scope("Home").expect("scope");
-    let talks = vault.create_scope("Speaking").expect("scope");
+    let colors = |vault: &Vault| -> Vec<(String, Color)> {
+        vault
+            .spaces()
+            .expect("spaces")
+            .into_iter()
+            .map(|space| (space.name, space.color))
+            .collect()
+    };
+
+    // The Inbox was never given a color, so it shows in the first one.
+    assert_eq!(colors(&vault), [("Inbox".to_string(), Color::Slate)]);
+
+    // New spaces take the next free color, or the one asked for.
+    let work = vault.create_space("Work").expect("space");
+    vault
+        .create_space_colored("Home", Some(Color::Plum))
+        .expect("space");
+    vault.create_space("Talks").expect("space");
+    assert_eq!(
+        colors(&vault),
+        [
+            ("Inbox".to_string(), Color::Slate),
+            ("Work".to_string(), Color::Steel),
+            ("Home".to_string(), Color::Plum),
+            ("Talks".to_string(), Color::Sage),
+        ]
+    );
+
+    // Taking the Inbox's color moves the Inbox, which has none of its own, on.
+    vault.set_space_color(&work, Color::Slate).expect("color");
+    assert_eq!(
+        colors(&vault).get(..2),
+        Some(
+            [
+                ("Inbox".to_string(), Color::Steel),
+                ("Work".to_string(), Color::Slate)
+            ]
+            .as_slice()
+        )
+    );
+
+    // With every color taken they are handed out again.
+    for n in 0..12 {
+        vault.create_space(&format!("Extra {n}")).expect("space");
+    }
+    assert_eq!(colors(&vault).len(), 16);
+    assert!(matches!(
+        vault.set_space_color("0193b2c4-d5e6-7000-8000-00000000dead", Color::Clay),
+        Err(Error::NotFound("space"))
+    ));
+}
+
+#[test]
+fn spaces_are_named_ordered_and_the_inbox_is_protected() {
+    let (_dir, mut vault) = vault();
+    let work = vault.create_space("  Work ").expect("space");
+    let home = vault.create_space("Home").expect("space");
+    let talks = vault.create_space("Speaking").expect("space");
     let names = |vault: &Vault| -> Vec<String> {
         vault
-            .scopes()
-            .expect("scopes")
+            .spaces()
+            .expect("spaces")
             .into_iter()
             .map(|s| s.name)
             .collect()
     };
     assert_eq!(names(&vault), ["Inbox", "Work", "Home", "Speaking"]);
 
-    vault.move_scope(&talks, Some(&work)).expect("move");
+    vault.move_space(&talks, Some(&work)).expect("move");
     assert_eq!(names(&vault), ["Inbox", "Speaking", "Work", "Home"]);
-    vault.move_scope(&talks, None).expect("to the end");
+    vault.move_space(&talks, None).expect("to the end");
     assert_eq!(names(&vault), ["Inbox", "Work", "Home", "Speaking"]);
 
-    vault.rename_scope(&home, "Personal").expect("rename");
+    vault.rename_space(&home, "Personal").expect("rename");
     vault
-        .rename_scope(INBOX_SCOPE_ID, "In tray")
+        .rename_space(INBOX_SPACE_ID, "In tray")
         .expect("the Inbox can be renamed");
     assert_eq!(names(&vault), ["In tray", "Work", "Personal", "Speaking"]);
 
-    assert!(vault.create_scope("   ").is_err());
-    assert!(vault.rename_scope(&home, "").is_err());
-    assert!(vault.delete_scope(INBOX_SCOPE_ID).is_err());
-    assert!(vault.move_scope(INBOX_SCOPE_ID, None).is_err());
+    assert!(vault.create_space("   ").is_err());
+    assert!(vault.rename_space(&home, "").is_err());
+    assert!(vault.delete_space(INBOX_SPACE_ID).is_err());
+    assert!(vault.move_space(INBOX_SPACE_ID, None).is_err());
     assert!(matches!(
-        vault.rename_scope("no-such-scope", "x"),
-        Err(Error::NotFound("scope"))
+        vault.rename_space("no-such-space", "x"),
+        Err(Error::NotFound("space"))
     ));
 }
 
 #[test]
 fn the_trash_is_erased_after_thirty_days() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Secret project").expect("scope");
-    add(&mut vault, "in the scope", Some(&work), None);
+    let work = vault.create_space("Secret project").expect("space");
+    add(&mut vault, "in the space", Some(&work), None);
     let task = add(&mut vault, "private note", None, None);
     vault.delete_task(&task.id).expect("delete task");
-    vault.delete_scope(&work).expect("delete scope");
+    vault.delete_space(&work).expect("delete space");
 
     // Still restorable on day 29.
     vault.set_now(Some(at("2027-01-12T10:00:00+02:00[Europe/Kyiv]")));
@@ -629,18 +687,18 @@ fn the_trash_is_erased_after_thirty_days() {
     let trash = vault.trash().expect("trash");
     assert_eq!(trash.tasks.first().expect("task").days_left, 1);
 
-    // Gone on day 31: the task, the scope and the task inside it.
+    // Gone on day 31: the task, the space and the task inside it.
     vault.set_now(Some(at("2027-01-14T10:00:00+02:00[Europe/Kyiv]")));
     assert_eq!(vault.purge_expired().expect("purge"), 3);
     let trash = vault.trash().expect("trash");
-    assert_eq!((trash.scopes.len(), trash.tasks.len()), (0, 0));
+    assert_eq!((trash.spaces.len(), trash.tasks.len()), (0, 0));
     assert!(matches!(
         vault.restore_task(&task.id),
         Err(Error::NotFound("task"))
     ));
     assert!(matches!(
-        vault.restore_scope(&work),
-        Err(Error::NotFound("scope"))
+        vault.restore_space(&work),
+        Err(Error::NotFound("space"))
     ));
     assert_eq!(vault.purge_expired().expect("purge again"), 0);
 }

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { app } from "#lib/app.svelte.ts";
+  import { clock } from "#lib/clock.ts";
+  import SpaceMark from "./SpaceMark.svelte";
   import {
     conferenceStatusLabel,
     entryTime,
@@ -68,10 +70,13 @@
       title={eventSummary(event)}
       onclick={() => (app.eventEditor = { mode: "edit", event })}
     >
-      <span class="block truncate text-xs tabular-nums opacity-75">{when}</span>
+      <span class="flex items-center gap-1.5 text-xs tabular-nums">
+        <SpaceMark spaceId={event.spaceId} />
+        <span class="truncate opacity-75">{when}</span>
+      </span>
       <span class="block leading-5 font-medium wrap-anywhere">
-        <span class="sr-only">Event:</span>
-        {event.title}
+        <span class="sr-only">{event.past ? "Past event" : "Event"}:</span>
+        <span class={[event.past && "line-through"]}>{event.title}</span>
       </span>
       {#if detail}
         <span class="block truncate text-xs opacity-75">{detail}</span>
@@ -90,11 +95,12 @@
       title={eventSummary(event)}
       onclick={() => (app.eventEditor = { mode: "edit", event })}
     >
+      <SpaceMark spaceId={event.spaceId} class="self-center" />
       {#if entry.starts}
-        <span class="hidden font-normal tabular-nums md:inline">{entry.starts}</span>
+        <span class="hidden font-normal tabular-nums md:inline">{clock(entry.starts)}</span>
       {/if}
-      <span class="sr-only">Event:</span>
-      <span class="truncate">{event.title}</span>
+      <span class="sr-only">{event.past ? "Past event" : "Event"}:</span>
+      <span class={["truncate", event.past && "line-through"]}>{event.title}</span>
     </button>
   {/if}
 </li>

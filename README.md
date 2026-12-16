@@ -14,7 +14,8 @@ for what Daybook is meant to do.
 backend/
   engine/        All storage and rules. No UI, no Tauri. Reusable on mobile later.
     migrations/  Numbered SQL migrations, embedded in the binary
-    src/         vault.rs is the entry point; changes.rs is the only write path for synced data
+    src/         vault.rs is the entry point; changes.rs is the only write path for synced data;
+                 ics.rs reads calendar feeds and is the only user of the calcard library
   app/           The Tauri shell: window, OS keychain, commands. Builds the `daybook` executable.
 frontend/        Svelte user interface. Renders and collects input only.
   src/lib/bindings.ts     Generated from the Rust commands. Do not edit.

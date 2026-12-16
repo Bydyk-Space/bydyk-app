@@ -1,6 +1,8 @@
 <script lang="ts">
   import { completeTask, reopenTask } from "#lib/actions.ts";
   import { app } from "#lib/app.svelte.ts";
+  import { clock } from "#lib/clock.ts";
+  import { spaceTone } from "#lib/spaces.ts";
   import type { Task } from "#lib/bindings.ts";
   import { drag } from "#lib/drag.svelte.ts";
   import { Checkbox } from "./ui/checkbox/index.ts";
@@ -19,11 +21,11 @@
     faded?: boolean;
   } = $props();
 
-  let scopeName = $derived(app.scopes.find((scope) => scope.id === task.scopeId)?.name ?? "");
-  let time = $derived(task.localDue?.time ?? null);
+  let spaceName = $derived(app.spaces.find((space) => space.id === task.spaceId)?.name ?? "");
+  let time = $derived(task.localDue?.time ? clock(task.localDue.time) : null);
   // What a card says under the title: the time, and the event it belongs to.
   let detail = $derived([time, task.eventTitle].filter((part) => part).join(" · "));
-  let tooltip = $derived(scopeName ? `${task.title} · ${scopeName}` : task.title);
+  let tooltip = $derived(spaceName ? `${task.title} · ${spaceName}` : task.title);
 
   function toggle() {
     void (task.completed ? reopenTask(task) : completeTask(task));
@@ -48,7 +50,8 @@
     ondragend={() => (drag.taskId = null)}
   >
     <Checkbox
-      class="mt-0.5 rounded-full"
+      class="mt-0.5 rounded-full border-[1.5px]"
+      style={task.completed ? undefined : `border-color: ${spaceTone(task.spaceId)}`}
       checked={task.completed}
       onCheckedChange={toggle}
       aria-label={task.completed ? `Mark ${task.title} as not done` : `Complete ${task.title}`}
@@ -93,8 +96,9 @@
       <span
         class={[
           "size-2 shrink-0 self-center rounded-full border-[1.5px]",
-          task.completed ? "border-primary bg-primary" : "border-muted-foreground",
+          task.completed && "border-primary bg-primary",
         ]}
+        style:border-color={task.completed ? undefined : spaceTone(task.spaceId)}
         aria-hidden="true"
       ></span>
       {#if time}

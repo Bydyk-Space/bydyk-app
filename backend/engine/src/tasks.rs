@@ -15,21 +15,21 @@ use serde_json::{Value as Json, json};
 use crate::changes::Writer;
 use crate::dates::{self, Due, LocalDue, Now};
 use crate::error::{Error, Result};
-use crate::ids::{INBOX_SCOPE_ID, new_id};
+use crate::ids::{INBOX_SPACE_ID, new_id};
 use crate::order::{self, Placed};
-use crate::{events, scopes, text, trash};
+use crate::{events, spaces, text, trash};
 
 const TABLE: &str = "tasks";
 const MAX_TITLE_CHARS: usize = 500;
 const MAX_NOTES_CHARS: usize = 100_000;
-const COLUMNS: &str = "t.id, t.scope_id, t.title, t.notes, t.due_date, t.due_time, t.due_zone,
+const COLUMNS: &str = "t.id, t.space_id, t.title, t.notes, t.due_date, t.due_time, t.due_zone,
      t.start_date, t.completed_at, t.position,
-     CASE WHEN t.scope_id = '00000000-0000-7000-8000-000000000001' THEN -1
+     CASE WHEN t.space_id = '00000000-0000-7000-8000-000000000001' THEN -1
           ELSE coalesce(s.position, 0) END,
      t.event_id, e.title";
 // A link to an event that has been deleted reads as no link.
 const FROM: &str = "FROM tasks t
-     LEFT JOIN scopes s ON s.id = t.scope_id
+     LEFT JOIN spaces s ON s.id = t.space_id
      LEFT JOIN events e ON e.id = t.event_id AND e.deleted_at IS NULL";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +37,7 @@ const FROM: &str = "FROM tasks t
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
-    pub scope_id: String,
+    pub space_id: String,
     pub title: String,
     /// Plain text.
     pub notes: String,
@@ -64,7 +64,7 @@ pub struct Task {
 pub struct NewTask {
     pub title: String,
     /// Defaults to the Inbox.
-    pub scope_id: Option<String>,
+    pub space_id: Option<String>,
     pub due: Option<Due>,
     /// `YYYY-MM-DD`. The task stays out of the calendar before this day.
     pub start_date: Option<String>,
@@ -82,7 +82,7 @@ pub struct NewTask {
 pub struct TaskEdit {
     pub title: String,
     pub notes: String,
-    pub scope_id: String,
+    pub space_id: String,
     pub due: Option<Due>,
     pub start_date: Option<String>,
     pub event_id: Option<String>,
@@ -91,15 +91,15 @@ pub struct TaskEdit {
 /// A task as stored, plus what is needed to sort it.
 struct Stored {
     id: String,
-    scope_id: String,
+    space_id: String,
     title: String,
     notes: String,
     due: Option<Due>,
     start_date: Option<String>,
     completed: bool,
     position: i64,
-    /// The Inbox sorts first, then scopes in their manual order.
-    scope_rank: i64,
+    /// The Inbox sorts first, then spaces in their manual order.
+    space_rank: i64,
     /// As stored, whether or not that event still exists.
     event_id: Option<String>,
     /// Set only while the linked event exists.
@@ -111,8 +111,8 @@ pub(crate) struct Seen {
     pub(crate) task: Task,
     /// The due date and time in the user's zone.
     pub(crate) local: Option<(Date, Option<Time>)>,
-    /// The Inbox sorts first, then scopes in their manual order.
-    pub(crate) scope_rank: i64,
+    /// The Inbox sorts first, then spaces in their manual order.
+    pub(crate) space_rank: i64,
     pub(crate) position: i64,
 }
 
@@ -122,22 +122,22 @@ pub fn get(conn: &Connection, id: &str, now: &Now) -> Result<Task> {
     Ok(see(load(conn, id)?, now).task)
 }
 
-/// The tasks of one scope in manual order, open ones before completed ones.
-pub fn in_scope(
+/// The tasks of one space in manual order, open ones before completed ones.
+pub fn in_space(
     conn: &Connection,
-    scope_id: &str,
+    space_id: &str,
     include_completed: bool,
     now: &Now,
 ) -> Result<Vec<Task>> {
     let sql = format!(
         "SELECT {COLUMNS} {FROM}
-          WHERE t.scope_id = ?1 AND t.deleted_at IS NULL
+          WHERE t.space_id = ?1 AND t.deleted_at IS NULL
             AND (?2 OR t.completed_at IS NULL)
           ORDER BY t.completed_at IS NOT NULL, t.position, t.id"
     );
     let mut statement = conn.prepare(&sql)?;
     let tasks = statement
-        .query_map(params![scope_id, include_completed], stored)?
+        .query_map(params![space_id, include_completed], stored)?
         .map(|row| row.map(|task| see(task, now).task))
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(tasks)
@@ -228,7 +228,7 @@ fn see(stored: Stored, now: &Now) -> Seen {
     Seen {
         task: Task {
             id: stored.id,
-            scope_id: stored.scope_id,
+            space_id: stored.space_id,
             title: stored.title,
             notes: stored.notes,
             local_due: local.map(|(date, time)| LocalDue {
@@ -244,7 +244,7 @@ fn see(stored: Stored, now: &Now) -> Seen {
             event_title: stored.event_title,
         },
         local,
-        scope_rank: stored.scope_rank,
+        space_rank: stored.space_rank,
         position: stored.position,
     }
 }
@@ -261,7 +261,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     let completed_at: Option<i64> = row.get(8)?;
     Ok(Stored {
         id: row.get(0)?,
-        scope_id: row.get(1)?,
+        space_id: row.get(1)?,
         title: row.get(2)?,
         notes: row.get(3)?,
         due: match due_date {
@@ -275,7 +275,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
         start_date: row.get(7)?,
         completed: completed_at.is_some(),
         position: row.get(9)?,
-        scope_rank: row.get(10)?,
+        space_rank: row.get(10)?,
         event_id: row.get(11)?,
         event_title: row.get(12)?,
     })
@@ -283,11 +283,11 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
 
 // ---------------------------------------------------------------- writing
 
-/// Adds a task at the end of its scope. Returns its id.
+/// Adds a task at the end of its space. Returns its id.
 pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Result<String> {
     let title = clean_title(&new.title)?;
-    let scope_id = new.scope_id.as_deref().unwrap_or(INBOX_SCOPE_ID);
-    scopes::require_live(writer.tx(), scope_id)?;
+    let space_id = new.space_id.as_deref().unwrap_or(INBOX_SPACE_ID);
+    spaces::require_live(writer.tx(), space_id)?;
     if let Some(due) = &new.due {
         due.validate()?;
     }
@@ -302,9 +302,9 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Resul
 
     let id = new_id();
     let mut fields = vec![
-        ("scope_id", json!(scope_id)),
+        ("space_id", json!(space_id)),
         ("title", json!(title)),
-        ("position", json!(next_position(writer.tx(), scope_id)?)),
+        ("position", json!(next_position(writer.tx(), space_id)?)),
         ("created_at", json!(now.millis())),
     ];
     fields.extend(due_fields(new.due.as_ref()));
@@ -341,11 +341,11 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &TaskEdit) -> Resu
     if edit.notes != current.notes {
         fields.push(("notes", json!(edit.notes)));
     }
-    if edit.scope_id != current.scope_id {
-        scopes::require_live(writer.tx(), &edit.scope_id)?;
-        fields.push(("scope_id", json!(edit.scope_id)));
-        // A task that changes scope joins the end of the new one.
-        let position = next_position(writer.tx(), &edit.scope_id)?;
+    if edit.space_id != current.space_id {
+        spaces::require_live(writer.tx(), &edit.space_id)?;
+        fields.push(("space_id", json!(edit.space_id)));
+        // A task that changes space joins the end of the new one.
+        let position = next_position(writer.tx(), &edit.space_id)?;
         fields.push(("position", json!(position)));
     }
     if edit.due != current.due {
@@ -404,10 +404,10 @@ pub(crate) fn reschedule(writer: &mut Writer<'_>, id: &str, date: Option<&str>) 
     }
 }
 
-/// Moves a task to sit just before `before` in its scope, or to the end.
+/// Moves a task to sit just before `before` in its space, or to the end.
 pub(crate) fn move_before(writer: &mut Writer<'_>, id: &str, before: Option<&str>) -> Result<()> {
     let current = load(writer.tx(), id)?;
-    let rows = placed(writer.tx(), &current.scope_id)?;
+    let rows = placed(writer.tx(), &current.space_id)?;
     order::move_before(writer, TABLE, rows, id, before)
 }
 
@@ -416,13 +416,13 @@ pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<()>
     writer.set(TABLE, id, &trash::deleted(now, &new_id()))
 }
 
-/// Undoes [`delete`]. A task whose scope has since been deleted returns to
+/// Undoes [`delete`]. A task whose space has since been deleted returns to
 /// the Inbox, and one whose event has been deleted comes back without it.
 pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
-    let (scope_id, event_id): (String, Option<String>) = writer
+    let (space_id, event_id): (String, Option<String>) = writer
         .tx()
         .query_row(
-            "SELECT scope_id, event_id FROM tasks
+            "SELECT space_id, event_id FROM tasks
               WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
             params![id],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -434,19 +434,19 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     {
         writer.set(TABLE, id, &[("event_id", Json::Null)])?;
     }
-    let scope_id = if scopes::is_live(writer.tx(), &scope_id)? {
-        scope_id
+    let space_id = if spaces::is_live(writer.tx(), &space_id)? {
+        space_id
     } else {
-        INBOX_SCOPE_ID.to_string()
+        INBOX_SPACE_ID.to_string()
     };
-    let position = next_position(writer.tx(), &scope_id)?;
+    let position = next_position(writer.tx(), &space_id)?;
     writer.set(
         TABLE,
         id,
         &[
             ("deleted_at", Json::Null),
             ("deletion_id", Json::Null),
-            ("scope_id", json!(scope_id)),
+            ("space_id", json!(space_id)),
             ("position", json!(position)),
         ],
     )
@@ -461,24 +461,24 @@ fn due_fields(due: Option<&Due>) -> [(&'static str, Json); 3] {
     ]
 }
 
-fn next_position(conn: &Connection, scope_id: &str) -> Result<i64> {
+fn next_position(conn: &Connection, space_id: &str) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT coalesce(max(position), -1) + 1 FROM tasks
-          WHERE scope_id = ?1 AND deleted_at IS NULL",
-        params![scope_id],
+          WHERE space_id = ?1 AND deleted_at IS NULL",
+        params![space_id],
         |row| row.get(0),
     )?)
 }
 
-/// The live tasks of a scope in order, with their current positions.
-fn placed(conn: &Connection, scope_id: &str) -> Result<Vec<Placed>> {
+/// The live tasks of a space in order, with their current positions.
+fn placed(conn: &Connection, space_id: &str) -> Result<Vec<Placed>> {
     let mut statement = conn.prepare(
         "SELECT id, position FROM tasks
-          WHERE scope_id = ?1 AND deleted_at IS NULL
+          WHERE space_id = ?1 AND deleted_at IS NULL
           ORDER BY position, id",
     )?;
     let rows = statement
-        .query_map([scope_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([space_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn the_inbox_id_in_the_query_matches_the_constant() {
-        assert!(COLUMNS.contains(INBOX_SCOPE_ID));
+        assert!(COLUMNS.contains(INBOX_SPACE_ID));
     }
 
     /// Sync merges per field, so an edit must not rewrite fields it did not change.
@@ -510,7 +510,7 @@ mod tests {
         let now = now(NOW);
         let new = NewTask {
             title: "Draft".into(),
-            scope_id: None,
+            space_id: None,
             due: Some(Due {
                 date: "2026-12-20".into(),
                 time: Some("17:00".into()),
@@ -525,7 +525,7 @@ mod tests {
         let unchanged = TaskEdit {
             title: current.title.clone(),
             notes: current.notes.clone(),
-            scope_id: current.scope_id.clone(),
+            space_id: current.space_id.clone(),
             due: current.due.clone(),
             start_date: current.start_date.clone(),
             event_id: current.event_id.clone(),

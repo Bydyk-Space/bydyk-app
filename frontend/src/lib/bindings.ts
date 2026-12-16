@@ -36,26 +36,34 @@ export const commands = {
 	 * file with everything else instead of vanishing with the webview console.
 	 */
 	reportFrontendError: (message: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("report_frontend_error", { message }, options),
-	/** Live scopes, the Inbox first, with their open-task and event counts. */
-	listScopes: (options?: InvokeOptions) => typedError<Scope[], CommandError>(__TAURI_INVOKE("list_scopes", undefined, options)),
-	/** Adds a scope at the end of the list. Returns its id. */
-	createScope: (name: string, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("create_scope", { name }, options)),
-	renameScope: (id: string, name: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("rename_scope", { id, name }, options)),
-	/** Moves a scope to sit just before `before`, or to the end when it is `null`. */
-	moveScope: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_scope", { id, before }, options)),
-	/** Deletes a scope with every task and event in it. Returns how many went with it. */
-	deleteScope: (id: string, options?: InvokeOptions) => typedError<Removed, CommandError>(__TAURI_INVOKE("delete_scope", { id }, options)),
-	/** Brings back a deleted scope and the tasks and events deleted with it. */
-	restoreScope: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_scope", { id }, options)),
-	/** Switches a scope on or off in the calendar. */
-	setScopeVisible: (id: string, visible: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_scope_visible", { id, visible }, options)),
+	/** Live spaces, the Inbox first, with their open-task and event counts. */
+	listSpaces: (options?: InvokeOptions) => typedError<Space[], CommandError>(__TAURI_INVOKE("list_spaces", undefined, options)),
+	/**
+	 * Adds a space at the end of the list, in the given color or the first
+	 * free one. Returns its id.
+	 */
+	createSpace: (name: string, color: Color | null, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("create_space", { name, color }, options)),
+	renameSpace: (id: string, name: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("rename_space", { id, name }, options)),
+	setSpaceColor: (id: string, color: Color, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_space_color", { id, color }, options)),
+	/** Moves a space to sit just before `before`, or to the end when it is `null`. */
+	moveSpace: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_space", { id, before }, options)),
+	/**
+	 * Deletes a space with every task, event and calendar feed in it. Returns
+	 * how many went with it.
+	 */
+	deleteSpace: (id: string, options?: InvokeOptions) => typedError<Removed, CommandError>(__TAURI_INVOKE("delete_space", { id }, options)),
+	/** Brings back a deleted space and the tasks and events deleted with it. */
+	restoreSpace: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_space", { id }, options)),
+	/** Switches a space on or off in the calendar. */
+	setSpaceVisible: (id: string, visible: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_space_visible", { id, visible }, options)),
 	/**
 	 * The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and
-	 * events. A week or a month of the calendar.
+	 * events. A week or a month of the calendar: of every space that is
+	 * switched on, or of the one space given.
 	 */
-	calendar: (from: string, to: string, options?: InvokeOptions) => typedError<Calendar, CommandError>(__TAURI_INVOKE("calendar", { from, to }, options)),
-	/** The tasks of one scope in manual order, open ones first. */
-	scopeTasks: (scopeId: string, includeCompleted: boolean, options?: InvokeOptions) => typedError<Task[], CommandError>(__TAURI_INVOKE("scope_tasks", { scopeId, includeCompleted }, options)),
+	calendar: (from: string, to: string, spaceId: string | null, options?: InvokeOptions) => typedError<Calendar, CommandError>(__TAURI_INVOKE("calendar", { from, to, spaceId }, options)),
+	/** The tasks of one space in manual order, open ones first. */
+	spaceTasks: (spaceId: string, includeCompleted: boolean, options?: InvokeOptions) => typedError<Task[], CommandError>(__TAURI_INVOKE("space_tasks", { spaceId, includeCompleted }, options)),
 	createTask: (task: NewTask, options?: InvokeOptions) => typedError<Task, CommandError>(__TAURI_INVOKE("create_task", { task }, options)),
 	/** Saves the task editor's form. Only fields that changed are written. */
 	updateTask: (id: string, edit: TaskEdit, options?: InvokeOptions) => typedError<Task, CommandError>(__TAURI_INVOKE("update_task", { id, edit }, options)),
@@ -65,7 +73,7 @@ export const commands = {
 	 * the due date when `date` is `null`.
 	 */
 	rescheduleTask: (id: string, date: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("reschedule_task", { id, date }, options)),
-	/** Moves a task to sit just before `before` in its scope, or to the end when it is `null`. */
+	/** Moves a task to sit just before `before` in its space, or to the end when it is `null`. */
 	moveTask: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_task", { id, before }, options)),
 	/** Moves a task to the Trash. */
 	deleteTask: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("delete_task", { id }, options)),
@@ -86,12 +94,37 @@ export const commands = {
 	deleteEvent: (id: string, options?: InvokeOptions) => typedError<number, CommandError>(__TAURI_INVOKE("delete_event", { id }, options)),
 	/** Brings back a deleted event and the tasks deleted with it. */
 	restoreEvent: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_event", { id }, options)),
-	/** Deleted scopes, events and tasks that can still be restored. */
+	/**
+	 * The calendar feeds subscribed to, with how their last fetch went. The
+	 * addresses themselves are not included.
+	 */
+	listFeeds: (options?: InvokeOptions) => typedError<Feed[], CommandError>(__TAURI_INVOKE("list_feeds", undefined, options)),
+	/**
+	 * Subscribes to a calendar feed and fetches it. A fetch that fails is
+	 * reported on the feed, not as an error here.
+	 */
+	createFeed: (feed: NewFeed, options?: InvokeOptions) => typedError<Feed, CommandError>(__TAURI_INVOKE("create_feed", { feed }, options)),
+	/**
+	 * Saves the feed dialog's form, fetching again if the address or the
+	 * user's email changed.
+	 */
+	updateFeed: (id: string, edit: FeedEdit, options?: InvokeOptions) => typedError<Feed, CommandError>(__TAURI_INVOKE("update_feed", { id, edit }, options)),
+	/** Moves a feed to the Trash. Its events leave the calendar. */
+	deleteFeed: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("delete_feed", { id }, options)),
+	restoreFeed: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_feed", { id }, options)),
+	/**
+	 * Fetches every feed now, or one when `id` is given, and returns the feeds
+	 * with the outcome.
+	 */
+	refreshFeeds: (id: string | null, options?: InvokeOptions) => typedError<Feed[], CommandError>(__TAURI_INVOKE("refresh_feeds", { id }, options)),
+	/** Deleted spaces, events, tasks and calendar feeds that can still be restored. */
 	trash: (options?: InvokeOptions) => typedError<Trash, CommandError>(__TAURI_INVOKE("trash", undefined, options)),
 	getSettings: (options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("get_settings", undefined, options)),
 	setTheme: (theme: Theme, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_theme", { theme }, options)),
 	/** Sets the day the calendar's weeks begin on. */
 	setWeekStart: (weekStart: WeekStart, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_week_start", { weekStart }, options)),
+	/** Sets whether times are written in 24-hour form or with AM and PM. */
+	setTimeFormat: (timeFormat: TimeFormat, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_time_format", { timeFormat }, options)),
 	/** Sets the time zone offered for a task's or event's time, or clears it with `null`. */
 	setDefaultZone: (zone: string | null, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_default_zone", { zone }, options)),
 };
@@ -140,6 +173,12 @@ export type Calendar = {
 	/**  Every day asked for, in order. */
 	days: Day[],
 };
+
+/**
+ *  The colors a space can have: a fixed set of muted tones, so the app
+ *  decides how each looks in light and dark.
+ */
+export type Color = "slate" | "steel" | "sage" | "clay" | "plum" | "ochre" | "teal" | "rose" | "olive" | "indigo" | "terracotta" | "mocha";
 
 /**  A stable code the UI can branch on, plus a message it can show as is. */
 export type CommandError = {
@@ -191,7 +230,12 @@ days: number;
 /**  `HH:MM` if the event starts on this day at a set time. */
 starts?: string | null; 
 /**  `HH:MM` if the event ends on this day at a set time. */
-ends?: string | null };
+ends?: string | null } | 
+/**
+ *  An event from a calendar feed on one of the days it covers. The other
+ *  fields mean what they do for [`Entry::Event`].
+ */
+{ kind: "external"; event: ExternalEvent; day: number; days: number; starts?: string | null; ends?: string | null };
 
 export type ErrorCode = "locked" | "alreadySetUp" | "invalidRecoveryCode" | 
 /**  A valid recovery code or key, but for a different database. */
@@ -205,7 +249,7 @@ export type ErrorCode = "locked" | "alreadySetUp" | "invalidRecoveryCode" |
 
 export type Event = {
 	id: string,
-	scopeId: string,
+	spaceId: string,
 	title: string,
 	/**  Plain text. */
 	notes: string,
@@ -231,7 +275,7 @@ export type EventEdit = {
 	title: string,
 	notes: string,
 	location: string,
-	scopeId: string,
+	spaceId: string,
 	when: When,
 	eventType: EventType,
 	conferenceStatus: ConferenceStatus,
@@ -243,6 +287,63 @@ export type EventType =
 "other" | "meeting" | "appointment" | 
 /**  The only type with a [`ConferenceStatus`]. */
 "conference";
+
+/**  An event from a feed. It cannot be changed in Daybook. */
+export type ExternalEvent = {
+	/**  Identifies the event until the feed is next fetched. */
+	id: string,
+	feedId: string,
+	feedName: string,
+	/**  The feed's space. */
+	spaceId: string,
+	title: string,
+	location: string,
+	/**  The feed's description of the event, as plain text. */
+	notes: string,
+	/**  When it happens in the user's current time zone. */
+	local: LocalWhen,
+	/**  The event is over. */
+	past: boolean,
+	/**  The user's answer to the invitation, when the feed tells. */
+	response?: Response | null,
+};
+
+/**  A subscription and how its last fetch went. */
+export type Feed = {
+	id: string,
+	/**  The user's name for it, else the calendar's own, else where it comes from. */
+	name: string,
+	spaceId: string,
+	/**
+	 *  The server the feed comes from. The full address is a secret and is
+	 *  not handed out.
+	 */
+	host: string,
+	/**  How many events are stored from the last fetch that worked. */
+	events: number,
+	/**  Minutes since the last fetch that worked; `None` if none has yet. */
+	minutesSinceUpdate?: number | null,
+	/**  Why the last try failed, if it did. What was fetched before is kept. */
+	error?: string | null,
+	/**
+	 *  The user's email address in this calendar, when they gave one. Empty
+	 *  otherwise, and the calendar's owner is worked out from the feed.
+	 */
+	email: string,
+};
+
+/**  What can be changed about a subscription. */
+export type FeedEdit = {
+	name: string,
+	spaceId: string,
+	/**  A new address, or `None` to keep the current one. */
+	url?: string | null,
+	/**
+	 *  The user's email address in this calendar; empty for none. A change
+	 *  shows in the events once the feed is next fetched.
+	 */
+	email: string,
+};
 
 /**  A due date converted to the user's current time zone. */
 export type LocalDue = {
@@ -268,7 +369,7 @@ export type LocalWhen = {
 export type NewEvent = {
 	title: string,
 	/**  Defaults to the Inbox. */
-	scopeId?: string | null,
+	spaceId?: string | null,
 	when: When,
 	location?: string | null,
 	/**  Plain text. */
@@ -276,11 +377,26 @@ export type NewEvent = {
 	eventType: EventType,
 };
 
+/**  What is needed to subscribe to a feed. */
+export type NewFeed = {
+	/**  `https://`, `http://` or `webcal://`. */
+	url: string,
+	/**  Left empty, the calendar's own name is used once it has been fetched. */
+	name?: string | null,
+	/**  Defaults to the Inbox. */
+	spaceId?: string | null,
+	/**
+	 *  The user's email address in this calendar, to find their answers to
+	 *  invitations. Left empty, the calendar's owner is worked out.
+	 */
+	email?: string | null,
+};
+
 /**  What is needed to add a task. */
 export type NewTask = {
 	title: string,
 	/**  Defaults to the Inbox. */
-	scopeId?: string | null,
+	spaceId?: string | null,
 	due?: Due | null,
 	/**  `YYYY-MM-DD`. The task stays out of the calendar before this day. */
 	startDate?: string | null,
@@ -290,33 +406,44 @@ export type NewTask = {
 	eventId?: string | null,
 };
 
-/**  What a deleted scope took with it. */
+/**  What a deleted space took with it. */
 export type Removed = {
 	tasks: number,
 	events: number,
+	feeds: number,
 };
 
-export type Scope = {
-	id: string,
-	name: string,
-	/**  The built-in scope that receives tasks created without one. It cannot be deleted. */
-	isInbox: boolean,
-	/**  Whether the scope is switched on in the calendar. */
-	visible: boolean,
-	/**  Tasks in the scope that are neither completed nor deleted. */
-	openTasks: number,
-	/**  Events in the scope that are not deleted. */
-	events: number,
-};
+/**  The user's answer to an invitation. */
+export type Response = "accepted" | "declined" | "tentative" | 
+/**  Invited, not answered yet. */
+"pending";
 
 export type Settings = {
 	theme: Theme,
 	weekStart: WeekStart,
+	timeFormat: TimeFormat,
 	/**
 	 *  IANA zone name offered for a task's or event's time when one is first set.
 	 *  `None` leaves the zone empty, so the time follows the user.
 	 */
 	defaultZone?: string | null,
+};
+
+export type Space = {
+	id: string,
+	name: string,
+	/**  The color its tasks and events are marked with. */
+	color: Color,
+	/**  The built-in space that receives tasks created without one. It cannot be deleted. */
+	isInbox: boolean,
+	/**  Whether the space is switched on in the calendar. */
+	visible: boolean,
+	/**  Tasks in the space that are neither completed nor deleted. */
+	openTasks: number,
+	/**  Events in the space that are not deleted. */
+	events: number,
+	/**  Calendar feeds assigned to the space. */
+	feeds: number,
 };
 
 export type Status = { state: "firstRun"; 
@@ -332,7 +459,7 @@ recoveryCodeAcknowledged: boolean };
 
 export type Task = {
 	id: string,
-	scopeId: string,
+	spaceId: string,
 	title: string,
 	/**  Plain text. */
 	notes: string,
@@ -359,7 +486,7 @@ export type Task = {
 export type TaskEdit = {
 	title: string,
 	notes: string,
-	scopeId: string,
+	spaceId: string,
 	due?: Due | null,
 	startDate?: string | null,
 	eventId?: string | null,
@@ -369,18 +496,30 @@ export type Theme =
 /**  Follow the operating system. */
 "system" | "light" | "dark";
 
+/**  How times of day are written. */
+export type TimeFormat = 
+/**  15:30 */
+"twentyFourHour" | 
+/**  3:30 pm */
+"twelveHour";
+
 export type Trash = {
-	scopes: TrashedScope[],
+	spaces: TrashedSpace[],
 	/**
-	 *  Events deleted on their own. Events deleted with their scope are
-	 *  counted on the scope and come back with it.
+	 *  Events deleted on their own. Events deleted with their space are
+	 *  counted on the space and come back with it.
 	 */
 	events: TrashedEvent[],
 	/**
-	 *  Tasks deleted on their own. Tasks deleted with their scope or event
+	 *  Tasks deleted on their own. Tasks deleted with their space or event
 	 *  are counted there and come back with it.
 	 */
 	tasks: TrashedTask[],
+	/**
+	 *  Calendar feeds removed on their own. Feeds deleted with their space
+	 *  come back with it.
+	 */
+	feeds: TrashedFeed[],
 };
 
 export type TrashedEvent = {
@@ -391,12 +530,18 @@ export type TrashedEvent = {
 	daysLeft: number,
 };
 
-export type TrashedScope = {
+export type TrashedFeed = {
 	id: string,
 	name: string,
-	/**  Tasks that were deleted with the scope. */
+	daysLeft: number,
+};
+
+export type TrashedSpace = {
+	id: string,
+	name: string,
+	/**  Tasks that were deleted with the space. */
 	taskCount: number,
-	/**  Events that were deleted with the scope. */
+	/**  Events that were deleted with the space. */
 	eventCount: number,
 	/**  Whole days until the content is erased. */
 	daysLeft: number,

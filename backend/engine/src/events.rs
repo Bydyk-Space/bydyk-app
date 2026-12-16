@@ -19,15 +19,15 @@ use serde_json::{Value as Json, json};
 use crate::changes::Writer;
 use crate::dates::{self, Due, Now};
 use crate::error::{Error, Result};
-use crate::ids::{INBOX_SCOPE_ID, new_id};
-use crate::{scopes, tasks, text, trash};
+use crate::ids::{INBOX_SPACE_ID, new_id};
+use crate::{spaces, tasks, text, trash};
 
 const TABLE: &str = "events";
 const MAX_TITLE_CHARS: usize = 500;
 const MAX_LOCATION_CHARS: usize = 500;
 const MAX_NOTES_CHARS: usize = 100_000;
 
-const COLUMNS: &str = "e.id, e.scope_id, e.title, e.notes, e.location,
+const COLUMNS: &str = "e.id, e.space_id, e.title, e.notes, e.location,
      coalesce(e.start_date, ''), coalesce(e.end_date, ''), e.start_time, e.end_time, e.zone,
      e.event_type, e.conference_status,
      (SELECT count(*) FROM tasks t WHERE t.event_id = e.id AND t.deleted_at IS NULL)";
@@ -142,7 +142,7 @@ impl ConferenceStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     pub id: String,
-    pub scope_id: String,
+    pub space_id: String,
     pub title: String,
     /// Plain text.
     pub notes: String,
@@ -167,7 +167,7 @@ pub struct Event {
 pub struct NewEvent {
     pub title: String,
     /// Defaults to the Inbox.
-    pub scope_id: Option<String>,
+    pub space_id: Option<String>,
     pub when: When,
     pub location: Option<String>,
     /// Plain text.
@@ -184,7 +184,7 @@ pub struct EventEdit {
     pub title: String,
     pub notes: String,
     pub location: String,
-    pub scope_id: String,
+    pub space_id: String,
     pub when: When,
     pub event_type: EventType,
     pub conference_status: ConferenceStatus,
@@ -260,7 +260,7 @@ impl When {
 /// An event as stored.
 struct Stored {
     id: String,
-    scope_id: String,
+    space_id: String,
     title: String,
     notes: String,
     location: String,
@@ -270,16 +270,54 @@ struct Stored {
     task_count: u32,
 }
 
-/// A stored event resolved against the current moment.
-pub(crate) struct Seen {
-    pub(crate) event: Event,
-    /// The first and last day it is shown on, in the user's zone.
+/// Where an event falls for the user right now: its days and times in their
+/// zone, and whether it is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Placement {
+    /// The first and last day it is shown on.
     pub(crate) first: Date,
     pub(crate) last: Date,
     pub(crate) start_time: Option<Time>,
-    /// The day and time it ends, in the user's zone.
+    /// The day and time it ends.
     pub(crate) end: Date,
     pub(crate) end_time: Option<Time>,
+    pub(crate) past: bool,
+}
+
+impl Placement {
+    pub(crate) fn local(&self) -> LocalWhen {
+        LocalWhen {
+            start_date: self.first.to_string(),
+            end_date: self.last.to_string(),
+            start_time: self.start_time.map(dates::format_time),
+            end_time: self.end_time.map(dates::format_time),
+        }
+    }
+}
+
+/// Works out where `when` falls for the user. A zone this system does not
+/// know falls back to the dates and times as entered.
+pub(crate) fn place(when: &When, now: &Now) -> Result<Placement> {
+    let span = when.resolve_leniently(now.zone())?;
+    let last = span.last();
+    let past = match span.end_time {
+        Some(time) => span.end.to_datetime(time) <= now.civil(),
+        None => last < now.today(),
+    };
+    Ok(Placement {
+        first: span.first,
+        last,
+        start_time: span.start_time,
+        end: span.end,
+        end_time: span.end_time,
+        past,
+    })
+}
+
+/// A stored event resolved against the current moment.
+pub(crate) struct Seen {
+    pub(crate) event: Event,
+    pub(crate) place: Placement,
 }
 
 // ---------------------------------------------------------------- reading
@@ -326,7 +364,7 @@ pub(crate) fn between(conn: &Connection, from: Date, to: Date, now: &Now) -> Res
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .filter_map(|event| readable(event, now))
-        .filter(|seen| seen.last >= from && seen.first <= to)
+        .filter(|seen| seen.place.last >= from && seen.place.first <= to)
         .collect();
     Ok(events)
 }
@@ -341,40 +379,23 @@ fn readable(stored: Stored, now: &Now) -> Option<Seen> {
 }
 
 fn see(stored: Stored, now: &Now) -> Result<Seen> {
-    let span = stored
-        .when
-        .resolve_leniently(now.zone())
+    let place = place(&stored.when, now)
         .map_err(|e| Error::Internal(format!("the event's dates can't be read: {e}")))?;
-    let last = span.last();
-    let past = match span.end_time {
-        Some(time) => span.end.to_datetime(time) <= now.civil(),
-        None => last < now.today(),
-    };
-
     Ok(Seen {
         event: Event {
             id: stored.id,
-            scope_id: stored.scope_id,
+            space_id: stored.space_id,
             title: stored.title,
             notes: stored.notes,
             location: stored.location,
-            local: LocalWhen {
-                start_date: span.first.to_string(),
-                end_date: last.to_string(),
-                start_time: span.start_time.map(dates::format_time),
-                end_time: span.end_time.map(dates::format_time),
-            },
+            local: place.local(),
             when: stored.when,
             event_type: stored.event_type,
             conference_status: stored.conference_status,
             task_count: stored.task_count,
-            past,
+            past: place.past,
         },
-        first: span.first,
-        last,
-        start_time: span.start_time,
-        end: span.end,
-        end_time: span.end_time,
+        place,
     })
 }
 
@@ -391,7 +412,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     let task_count: i64 = row.get(12)?;
     Ok(Stored {
         id: row.get(0)?,
-        scope_id: row.get(1)?,
+        space_id: row.get(1)?,
         title: row.get(2)?,
         notes: row.get(3)?,
         location: row.get(4)?,
@@ -433,8 +454,8 @@ pub(crate) fn is_live(conn: &Connection, id: &str) -> Result<bool> {
 /// Adds an event. Returns its id.
 pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Result<String> {
     let title = clean_title(&new.title)?;
-    let scope_id = new.scope_id.as_deref().unwrap_or(INBOX_SCOPE_ID);
-    scopes::require_live(writer.tx(), scope_id)?;
+    let space_id = new.space_id.as_deref().unwrap_or(INBOX_SPACE_ID);
+    spaces::require_live(writer.tx(), space_id)?;
     new.when.validate()?;
     let location = new.location.as_deref().unwrap_or_default().trim();
     check_location(location)?;
@@ -443,7 +464,7 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Resu
 
     let id = new_id();
     let mut fields = vec![
-        ("scope_id", json!(scope_id)),
+        ("space_id", json!(space_id)),
         ("title", json!(title)),
         ("created_at", json!(now.millis())),
     ];
@@ -485,9 +506,9 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &EventEdit) -> Res
     if location != current.location {
         fields.push(("location", json!(location)));
     }
-    if edit.scope_id != current.scope_id {
-        scopes::require_live(writer.tx(), &edit.scope_id)?;
-        fields.push(("scope_id", json!(edit.scope_id)));
+    if edit.space_id != current.space_id {
+        spaces::require_live(writer.tx(), &edit.space_id)?;
+        fields.push(("space_id", json!(edit.space_id)));
     }
     if edit.when != current.when {
         fields.extend(
@@ -547,12 +568,12 @@ pub(crate) fn delete_with_tasks(
 }
 
 /// Undoes [`delete`]: brings back the event and the tasks that were deleted
-/// with it. An event whose scope has since been deleted returns to the Inbox.
+/// with it. An event whose space has since been deleted returns to the Inbox.
 pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
-    let (scope_id, deletion_id): (String, Option<String>) = writer
+    let (space_id, deletion_id): (String, Option<String>) = writer
         .tx()
         .query_row(
-            "SELECT scope_id, deletion_id FROM events
+            "SELECT space_id, deletion_id FROM events
               WHERE id = ?1 AND deleted_at IS NOT NULL AND purged_at IS NULL",
             params![id],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -561,8 +582,8 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
         .ok_or(Error::NotFound("event"))?;
 
     writer.set(TABLE, id, &trash::restored())?;
-    if !scopes::is_live(writer.tx(), &scope_id)? {
-        writer.set(TABLE, id, &[("scope_id", json!(INBOX_SCOPE_ID))])?;
+    if !spaces::is_live(writer.tx(), &space_id)? {
+        writer.set(TABLE, id, &[("space_id", json!(INBOX_SPACE_ID))])?;
     }
     if let Some(deletion_id) = deletion_id {
         for task_id in tasks::deleted_together(writer.tx(), &deletion_id)? {
@@ -717,7 +738,7 @@ mod tests {
         assert_eq!(
             db.changed_columns(&id),
             [
-                "scope_id",
+                "space_id",
                 "title",
                 "created_at",
                 "start_date",
@@ -734,7 +755,7 @@ mod tests {
             title: current.title.clone(),
             notes: current.notes.clone(),
             location: current.location.clone(),
-            scope_id: current.scope_id.clone(),
+            space_id: current.space_id.clone(),
             when: current.when.clone(),
             event_type: current.event_type,
             conference_status: current.conference_status,

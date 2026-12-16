@@ -6,9 +6,9 @@
 use engine::agenda::{Day, Entry};
 use engine::dates::{Due, Now};
 use engine::events::{ConferenceStatus, Event, EventEdit, EventType, NewEvent, When};
-use engine::ids::INBOX_SCOPE_ID;
+use engine::ids::INBOX_SPACE_ID;
 use engine::keystore::MemoryKeyStore;
-use engine::scopes::Removed;
+use engine::spaces::Removed;
 use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::{Error, Vault};
 
@@ -45,11 +45,11 @@ fn when(start: &str, end: &str) -> When {
     }
 }
 
-fn add_event(vault: &mut Vault, title: &str, scope: Option<&str>, when: When) -> Event {
+fn add_event(vault: &mut Vault, title: &str, space: Option<&str>, when: When) -> Event {
     vault
         .create_event(&NewEvent {
             title: title.into(),
-            scope_id: scope.map(Into::into),
+            space_id: space.map(Into::into),
             when,
             ..NewEvent::default()
         })
@@ -90,7 +90,7 @@ fn edit_of(event: &Event) -> EventEdit {
         title: event.title.clone(),
         notes: event.notes.clone(),
         location: event.location.clone(),
-        scope_id: event.scope_id.clone(),
+        space_id: event.space_id.clone(),
         when: event.when.clone(),
         event_type: event.event_type,
         conference_status: event.conference_status,
@@ -122,6 +122,7 @@ fn lines(days: &[Day], date: &str) -> Vec<String> {
                 parts.extend(ends.iter().map(|time| format!("to {time}")));
                 parts.join(" ")
             }
+            Entry::External { event, .. } => format!("external: {}", event.title),
         })
         .collect()
 }
@@ -143,11 +144,11 @@ const NOTHING: [&str; 0] = [];
 #[test]
 fn an_event_is_created_with_every_field_and_read_back() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     let event = vault
         .create_event(&NewEvent {
             title: "  Planning  ".into(),
-            scope_id: Some(work.clone()),
+            space_id: Some(work.clone()),
             when: when("2026-12-16 14:00", "2026-12-16 15:30"),
             location: Some(" Room 4 ".into()),
             notes: Some("Bring the roadmap.".into()),
@@ -158,7 +159,7 @@ fn an_event_is_created_with_every_field_and_read_back() {
     assert_eq!(event.title, "Planning", "titles are trimmed");
     assert_eq!(event.location, "Room 4");
     assert_eq!(event.notes, "Bring the roadmap.");
-    assert_eq!(event.scope_id, work);
+    assert_eq!(event.space_id, work);
     assert_eq!(event.when, when("2026-12-16 14:00", "2026-12-16 15:30"));
     assert_eq!(event.local.start_time.as_deref(), Some("14:00"));
     assert_eq!(event.local.end_time.as_deref(), Some("15:30"));
@@ -169,7 +170,7 @@ fn an_event_is_created_with_every_field_and_read_back() {
 }
 
 #[test]
-fn an_event_without_a_scope_or_type_goes_to_the_inbox_as_other() {
+fn an_event_without_a_space_or_type_goes_to_the_inbox_as_other() {
     let (_dir, mut vault) = vault();
     let event = add_event(
         &mut vault,
@@ -177,7 +178,7 @@ fn an_event_without_a_scope_or_type_goes_to_the_inbox_as_other() {
         None,
         when("2026-12-15", "2026-12-15"),
     );
-    assert_eq!(event.scope_id, INBOX_SCOPE_ID);
+    assert_eq!(event.space_id, INBOX_SPACE_ID);
     assert_eq!(event.event_type, EventType::Other);
 
     let mut edit = edit_of(&event);
@@ -206,13 +207,13 @@ fn invalid_events_are_refused_and_change_nothing() {
     );
     bad(&mut vault, "No date", when("", ""));
 
-    let missing_scope = vault.create_event(&NewEvent {
+    let missing_space = vault.create_event(&NewEvent {
         title: "Nowhere".into(),
-        scope_id: Some("0193b2c4-d5e6-7000-8000-00000000dead".into()),
+        space_id: Some("0193b2c4-d5e6-7000-8000-00000000dead".into()),
         when: when("2026-12-15", "2026-12-15"),
         ..NewEvent::default()
     });
-    assert!(matches!(missing_scope, Err(Error::NotFound("scope"))));
+    assert!(matches!(missing_space, Err(Error::NotFound("space"))));
     assert_eq!(vault.events().expect("events"), []);
 }
 
@@ -367,9 +368,9 @@ fn an_event_is_past_once_it_has_ended() {
 }
 
 #[test]
-fn switching_a_scope_off_removes_its_events_from_the_list_and_calendar() {
+fn switching_a_space_off_removes_its_events_from_the_list_and_calendar() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     add_event(
         &mut vault,
         "Offsite",
@@ -383,7 +384,7 @@ fn switching_a_scope_off_removes_its_events_from_the_list_and_calendar() {
         when("2026-12-15", "2026-12-15"),
     );
 
-    vault.set_scope_visible(&work, false).expect("hide");
+    vault.set_space_visible(&work, false).expect("hide");
     let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-15"), ["Dentist"]);
     let calendar = vault
@@ -391,7 +392,7 @@ fn switching_a_scope_off_removes_its_events_from_the_list_and_calendar() {
         .expect("calendar");
     assert_eq!(lines(&calendar.days, "2026-12-15"), ["Dentist"]);
 
-    vault.set_scope_visible(&work, true).expect("show");
+    vault.set_space_visible(&work, true).expect("show");
     let days = around_now(&vault);
     assert_eq!(lines(&days, "2026-12-15"), ["Dentist", "Offsite"]);
 }
@@ -469,7 +470,7 @@ fn the_calendar_refuses_a_backwards_or_oversized_range() {
 #[test]
 fn editing_changes_every_field() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     let event = add_event(&mut vault, "Draft", None, when("2026-12-15", "2026-12-15"));
 
     let edited = vault
@@ -479,7 +480,7 @@ fn editing_changes_every_field() {
                 title: "RustConf".into(),
                 notes: "Hotel booked.".into(),
                 location: "Montreal".into(),
-                scope_id: work.clone(),
+                space_id: work.clone(),
                 when: when("2026-12-16", "2026-12-18"),
                 event_type: EventType::Conference,
                 conference_status: ConferenceStatus::Submitted,
@@ -490,7 +491,7 @@ fn editing_changes_every_field() {
     assert_eq!(edited.title, "RustConf");
     assert_eq!(edited.notes, "Hotel booked.");
     assert_eq!(edited.location, "Montreal");
-    assert_eq!(edited.scope_id, work);
+    assert_eq!(edited.space_id, work);
     assert_eq!(edited.local.end_date, "2026-12-18");
     assert_eq!(edited.event_type, EventType::Conference);
     assert_eq!(edited.conference_status, ConferenceStatus::Submitted);
@@ -609,7 +610,7 @@ fn tasks_link_to_an_event_and_are_listed_with_it() {
     let edit = |task: &Task, event_id: Option<&str>| TaskEdit {
         title: task.title.clone(),
         notes: task.notes.clone(),
-        scope_id: task.scope_id.clone(),
+        space_id: task.space_id.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
         event_id: event_id.map(Into::into),
@@ -717,9 +718,9 @@ fn a_task_restored_after_its_event_was_deleted_comes_back_unlinked() {
 }
 
 #[test]
-fn deleting_a_scope_takes_its_events_and_their_tasks() {
+fn deleting_a_space_takes_its_events_and_their_tasks() {
     let (_dir, mut vault) = vault();
-    let speaking = vault.create_scope("Speaking").expect("scope");
+    let speaking = vault.create_space("Speaking").expect("space");
     let conference = add_event(
         &mut vault,
         "RustConf",
@@ -733,40 +734,41 @@ fn deleting_a_scope_takes_its_events_and_their_tasks() {
         Some("2026-12-15"),
         Some(&conference.id),
     );
-    assert_eq!(cfp.scope_id, INBOX_SCOPE_ID);
+    assert_eq!(cfp.space_id, INBOX_SPACE_ID);
     vault
         .create_task(&NewTask {
             title: "Update bio".into(),
-            scope_id: Some(speaking.clone()),
+            space_id: Some(speaking.clone()),
             ..NewTask::default()
         })
         .expect("create");
-    let scope = vault
-        .scopes()
-        .expect("scopes")
+    let space = vault
+        .spaces()
+        .expect("spaces")
         .into_iter()
-        .find(|scope| scope.id == speaking)
-        .expect("the scope");
-    assert_eq!((scope.open_tasks, scope.events), (1, 1));
+        .find(|space| space.id == speaking)
+        .expect("the space");
+    assert_eq!((space.open_tasks, space.events), (1, 1));
 
     assert_eq!(
-        vault.delete_scope(&speaking).expect("delete scope"),
+        vault.delete_space(&speaking).expect("delete space"),
         Removed {
             tasks: 2,
-            events: 1
+            events: 1,
+            feeds: 0
         }
     );
     assert_eq!(vault.events().expect("events"), []);
     let trash = vault.trash().expect("trash");
-    let trashed = trash.scopes.first().expect("the scope");
+    let trashed = trash.spaces.first().expect("the space");
     assert_eq!((trashed.task_count, trashed.event_count), (2, 1));
-    assert_eq!(trash.events, [], "counted on the scope, not listed again");
+    assert_eq!(trash.events, [], "counted on the space, not listed again");
     assert_eq!(trash.tasks, []);
 
-    vault.restore_scope(&speaking).expect("restore scope");
+    vault.restore_space(&speaking).expect("restore space");
     let restored = vault.event(&conference.id).expect("event");
     assert_eq!(
-        (restored.scope_id.as_str(), restored.task_count),
+        (restored.space_id.as_str(), restored.task_count),
         (speaking.as_str(), 1)
     );
     assert_eq!(
@@ -776,9 +778,9 @@ fn deleting_a_scope_takes_its_events_and_their_tasks() {
 }
 
 #[test]
-fn an_event_restored_after_its_scope_was_deleted_returns_to_the_inbox() {
+fn an_event_restored_after_its_space_was_deleted_returns_to_the_inbox() {
     let (_dir, mut vault) = vault();
-    let work = vault.create_scope("Work").expect("scope");
+    let work = vault.create_space("Work").expect("space");
     let event = add_event(
         &mut vault,
         "Offsite",
@@ -786,12 +788,12 @@ fn an_event_restored_after_its_scope_was_deleted_returns_to_the_inbox() {
         when("2026-12-16", "2026-12-16"),
     );
     vault.delete_event(&event.id).expect("delete event");
-    vault.delete_scope(&work).expect("delete scope");
+    vault.delete_space(&work).expect("delete space");
 
     vault.restore_event(&event.id).expect("restore");
     assert_eq!(
-        vault.event(&event.id).expect("event").scope_id,
-        INBOX_SCOPE_ID
+        vault.event(&event.id).expect("event").space_id,
+        INBOX_SPACE_ID
     );
 }
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, keepOpenForToast } from "#lib/app.svelte.ts";
-  import type { Theme, WeekStart } from "#lib/bindings.ts";
+  import type { Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
   import { systemZone } from "#lib/dates.ts";
   import Segments from "./Segments.svelte";
   import { Button } from "./ui/button/index.ts";
@@ -22,6 +22,11 @@
     { value: "saturday", label: "Saturday" },
   ];
 
+  const timeFormats: { value: TimeFormat; label: string }[] = [
+    { value: "twentyFourHour", label: "24-hour" },
+    { value: "twelveHour", label: "am / pm" },
+  ];
+
   let zone = $derived(app.settings.defaultZone ?? "");
 
   /** Saves the default zone; "" clears it. */
@@ -35,6 +40,10 @@
 
   function chooseWeekStart(weekStart: WeekStart) {
     app.setWeekStart(weekStart).catch((error) => app.fail(error));
+  }
+
+  function chooseTimeFormat(timeFormat: TimeFormat) {
+    app.setTimeFormat(timeFormat).catch((error) => app.fail(error));
   }
 </script>
 
@@ -59,6 +68,20 @@
         onchange={chooseWeekStart}
       />
       <p class="hint">The first column of the calendar and of the date picker.</p>
+    </div>
+
+    <div class="field">
+      <span class="field-label">Time format</span>
+      <Segments
+        value={app.settings.timeFormat}
+        options={timeFormats}
+        label="Time format"
+        onchange={chooseTimeFormat}
+      />
+      <p class="hint">
+        Half past three in the afternoon is
+        {app.settings.timeFormat === "twelveHour" ? "3:30 pm" : "15:30"}.
+      </p>
     </div>
 
     <div class="grid gap-1.5">

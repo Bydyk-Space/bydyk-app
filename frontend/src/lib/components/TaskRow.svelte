@@ -1,6 +1,7 @@
 <script lang="ts">
   import { completeTask, reopenTask } from "#lib/actions.ts";
   import { app } from "#lib/app.svelte.ts";
+  import { clock } from "#lib/clock.ts";
   import type { Task } from "#lib/bindings.ts";
   import { shortDate } from "#lib/dates.ts";
   import { drag } from "#lib/drag.svelte.ts";
@@ -14,8 +15,8 @@
     task: Task;
     /** `YYYY-MM-DD`, for wording dates relative to now. */
     today: string;
-    /** Show which scope the task is in (lists that mix scopes). */
-    showScope?: boolean;
+    /** Show which space the task is in (lists that mix spaces). */
+    showSpace?: boolean;
     /** Show the due date as well as the time (lists not grouped by day). */
     showDate?: boolean;
     /** Show the event the task belongs to (everywhere but the event's own list). */
@@ -29,7 +30,7 @@
   let {
     task,
     today,
-    showScope = false,
+    showSpace = false,
     showDate = false,
     showEvent = true,
     ondropon,
@@ -37,7 +38,7 @@
     onmovedown,
   }: Props = $props();
 
-  let scopeName = $derived(app.scopes.find((scope) => scope.id === task.scopeId)?.name ?? "");
+  let spaceName = $derived(app.spaces.find((space) => space.id === task.spaceId)?.name ?? "");
   let dropTarget = $state(false);
   let accepts = $derived(ondropon !== undefined && drag.taskId !== null && drag.taskId !== task.id);
 
@@ -46,13 +47,15 @@
     if (!due) return null;
     const parts = [];
     if (showDate) parts.push(shortDate(due.date, today));
-    if (due.time) parts.push(due.time);
+    if (due.time) parts.push(clock(due.time));
     return parts.length > 0 ? parts.join(", ") : null;
   });
 
   // A time pinned to another zone is shown in local time; say what was entered.
   let entered = $derived(
-    task.due?.zone ? `Entered as ${task.due.time} ${task.due.zone}` : undefined,
+    task.due?.zone && task.due.time
+      ? `Entered as ${clock(task.due.time)} ${task.due.zone}`
+      : undefined,
   );
 
   function toggle() {
@@ -124,8 +127,8 @@
         <span class="truncate">{task.eventTitle}</span>
       </Badge>
     {/if}
-    {#if showScope && scopeName}
-      <Badge variant="outline">{scopeName}</Badge>
+    {#if showSpace && spaceName}
+      <Badge variant="outline">{spaceName}</Badge>
     {/if}
   </span>
 

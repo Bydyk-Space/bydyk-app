@@ -15,7 +15,9 @@ specta = ["dep:specta"]
 
 [dependencies]
 argon2 = "0.6.0"
+calcard = "0.3.14"
 chacha20poly1305 = "0.11.0"
+chrono = { version = "0.4", default-features = false }
 getrandom = "0.4.4"
 hkdf = "0.13.0"
 jiff = "1.1.1"

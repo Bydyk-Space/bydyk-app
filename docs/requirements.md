@@ -29,26 +29,27 @@ The core must not depend on desktop-only facilities, so it can be reused on mobi
 
 ## Data model
 
-Daybook has three kinds of things the user creates: scopes, tasks and events. There is deliberately no separate conference entity.
+Daybook has three kinds of things the user creates: spaces, tasks and events. There is deliberately no separate conference entity.
 
-### Scopes
+### Spaces
 
-- A scope is a top-level area such as Work, Personal or Speaking.
-- The hierarchy is one level: Scope > Task. Scopes do not nest and there are no projects inside scopes.
-- A built-in default scope (Inbox) receives tasks created without choosing a scope.
-- Events and external calendar feeds also belong to a scope.
+- A space is a top-level area such as Work, Personal or Speaking.
+- The hierarchy is one level: Space > Task. Spaces do not nest and there are no projects inside spaces.
+- A built-in default space (Inbox) receives tasks created without choosing a space.
+- Events and external calendar feeds also belong to a space.
+- Each space has a color, one of twelve muted tones, picked when the space is created or edited. A new space starts in the first color no other space has, and a color another space has cannot be picked until all twelve are in use. The color marks the space in the sidebar and its items in the calendar: a dot on events and feed events, the ring of the checkbox on tasks. Feed events no longer show their calendar's name in the calendar; it is in the event's details.
 
 ### Tasks
 
 | Field              | Notes                                                                                                                                                               |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Title              | Required.                                                                                                                                                           |
-| Scope              | Required; defaults to Inbox.                                                                                                                                        |
+| Space              | Required; defaults to Inbox.                                                                                                                                        |
 | Done state         | Open or completed, with completion time.                                                                                                                            |
 | Due                | A date, optionally with a time, optionally pinned to a time zone. A deadline entered as "23:59 in another zone" is stored in that zone and displayed in local time. |
 | Start / defer date | The task stays out of the calendar until this date.                                                                                                                 |
 | Notes              | Plain text.                                                                                                                                                         |
-| Order              | Manual position within its scope, stored as numbered positions (0, 1, 2, ...).                                                                                      |
+| Order              | Manual position within its space, stored as numbered positions (0, 1, 2, ...).                                                                                      |
 | Linked event       | Optional; at most one. See "Links".                                                                                                                                 |
 
 A default time zone can be set in Settings. When a task or an event is first given a time, its zone starts as that default; it can be changed or cleared each time. With no default, the zone starts empty and the time follows the user. The setting is kept per device.
@@ -57,7 +58,7 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 
 ### Events
 
-- Daybook has its own events: title, scope, when, location, notes (plain text).
+- Daybook has its own events: title, space, when, location, notes (plain text).
 - An event has a start and an end, each a date with an optional time. Start and end either both have a time or neither does: without times the event is all-day, covering one or more whole days; with times it runs from the start date and time to the end date and time. The editor always shows date and time for both; setting one time fills in the other. Timed events can be pinned to a time zone the same way a task's due time can; they are stored as entered and shown in local time.
 - An event that ends at midnight is not shown on the day that starts then.
 - Events do not repeat. (Decided 15 December 2026; repeating events were in the earlier baseline.)
@@ -68,36 +69,42 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 ### Links between tasks and events
 
 - One event can have many linked tasks. A task links to at most one event.
-- Linked tasks are ordinary tasks. None of them has a special role, and a linked task can be in a different scope from its event.
+- Linked tasks are ordinary tasks. None of them has a special role, and a linked task can be in a different space from its event.
 - The link is set from either side: "Add task" in the event's editor, or the Event field in the task's editor.
 
 ### Deletion and undo
 
 - Deleting an event deletes its linked tasks, open and completed, after a confirmation dialog that states how many tasks will be removed. An event with no tasks is deleted without asking, like a task.
-- Deleting a scope works the same way: its tasks and events go with it, along with the tasks linked to those events, after a confirmation that states how many.
+- Deleting a space works the same way: its tasks and events go with it, along with the tasks linked to those events, after a confirmation that states how many.
 - All deletion is soft: the items are marked deleted, not erased, so the action can be undone.
-- Every deletion can be undone: of a task, an event (with its tasks) or a scope (with its tasks and events). After a delete, an "Undo" prompt shows for a few seconds, also on top of an open dialog. Deleted items also sit in a Trash view, where they can be restored for 30 days.
+- Every deletion can be undone: of a task, an event (with its tasks) or a space (with its tasks and events). After a delete, an "Undo" prompt shows for a few seconds, also on top of an open dialog. Deleted items also sit in a Trash view, where they can be restored for 30 days.
 - After 30 days the content is erased: the text is blanked and removed from the change log. An empty marker stays so that other devices learn the item was deleted.
-- Undoing the deletion of an event or scope restores it together with the tasks that were removed with it. Tasks deleted separately beforehand stay deleted.
-- A task or event restored after its scope was deleted returns to the Inbox. A task restored after its event was deleted comes back without the link.
+- Undoing the deletion of an event or space restores it together with the tasks that were removed with it. Tasks deleted separately beforehand stay deleted.
+- A task or event restored after its space was deleted returns to the Inbox. A task restored after its event was deleted comes back without the link.
 
 ### Conference workflow
 
 A conference is tracked with the pieces above and nothing else:
 
-1. A multi-day event of type conference, in whichever scope fits.
+1. A multi-day event of type conference, in whichever space fits.
 2. Linked tasks for the work around it: a CFP task due at the CFP closing time (with its time zone), writing the abstract, booking travel.
 3. The conference status on the event, changed by hand: attending, then CFP submitted, then speaking if the proposal is accepted.
 
 Both the conference dates and the CFP deadline appear on the calendar.
 
-### External calendars
+### External calendars (calendar feeds)
 
-- Read-only overlay. Daybook never writes to an external calendar.
-- Source in the first release: ICS subscription URLs only. The URL is treated as a secret and stored in the encrypted database.
-- Each feed is assigned to a scope when it is added. Its events follow that scope's filter toggle.
-- Feeds refresh on a polling interval and are cached locally so they show offline.
-- Feeds can contain repeating events even though Daybook's own events do not repeat. How those are expanded is an open question for the ICS step.
+- Calendars are managed in the settings of the space they belong to, opened with the pencil shown when pointing at a space in the menu (or on the space's page): the dialog lists the space's calendars and adds, edits, refreshes and removes them. There is no separate calendars screen.
+
+- Read-only overlay. Daybook never writes to an external calendar, and an external event cannot be edited, completed or linked in Daybook; opening one shows its details.
+- Source in the first release: iCalendar (ICS) subscription addresses only, `https://`, `http://` or `webcal://`. The address is a secret: it is stored in the encrypted database, never shown again after it is saved (only the server's name is), and never written to the log.
+- Each feed is assigned to a space when it is added. Its events show and hide with that space's toggle. A feed can be given a name; otherwise it takes the calendar's own.
+- Feeds are fetched every 30 minutes while Daybook is open, on request ("Refresh now"), and when added. What was fetched is cached locally, so it shows offline. A fetch that fails is reported on the feed and what was fetched before stays.
+- Repeating events in feeds are shown on every date they fall on, including skipped and moved occurrences, although Daybook's own events do not repeat. They are unfolded when the feed is fetched, from 370 days back to 550 days ahead; a rule with no end is shown up to that horizon, which moves with each fetch.
+- Times follow the feed's time zones, including the Windows zone names Outlook uses, and are shown in local time. Cancelled events are left out.
+- Daybook finds the user's answer to each invitation among the event's attendees (accepted, declined, maybe, not answered yet) and shows it in the event's details; a declined event is left out of the calendar altogether. An event that is over, the user's own or from a linked calendar, is dimmed and its title crossed out: nothing more to do. A feed does not say which attendee is the user, so Daybook takes the one address invited to nearly every event with guests (at least nine in ten, and more than anyone else) to be the calendar's owner. A feed can be given the user's email address instead, for when that guess is wrong; changing it fetches the feed again. For calendars that leave attendees out, no answer is shown.
+- Removing a feed is undoable like any deletion: it goes to the Trash for 30 days, and deleting a space takes its feeds with it. When a feed is erased, its address and fetched events go too.
+- The subscriptions will sync with everything else; the fetched events will not, since each device fetches for itself.
 
 ## Views
 
@@ -108,23 +115,26 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
 - Two layouts of the same days: a **week** (the default) and a **month**.
   - Week: seven day columns, each listing that day's events and tasks in full. A task can be completed in place. On a narrow window the days stack under one another.
   - Month: a grid of whole weeks with one short line per item.
-- Getting around: previous and next (a week or a month at a time), Today, and a date picker that jumps to the week or month containing any chosen day. Going to a scope and back returns to the same week or month.
+- Getting around: previous and next (a week or a month at a time), Today, and a date picker that jumps to the week or month containing any chosen day. Going to a space and back returns to the same week or month.
 - The week starts on Monday unless changed in Settings to Sunday or Saturday; the setting is kept per device.
+- Times are written in 24-hour form (15:30) unless changed in Settings to am and pm (3:30 pm); the setting is kept per device and applies everywhere a time is shown or picked.
 - It mixes tasks (on their due date), Daybook events (on every day they cover), external events, conference dates and CFP deadlines.
-- The sidebar lists the scopes, Trash and Settings. The calendar has no entry of its own: it is what opens, and the app's name at the top of the sidebar leads back to it.
-- Scope toggles in the sidebar filter it. Switching a scope off removes that scope's tasks, events and feeds; switching it on adds them back.
-- Only tasks with a due date appear here. A task without one is found in its scope.
+- The sidebar lists the spaces, Trash and Settings. The calendar has no entry of its own: it is what opens, and the app's name at the top of the sidebar leads back to it.
+- Space toggles in the sidebar filter it. Switching a space off removes that space's tasks, events and feeds; switching it on adds them back.
+- Only tasks with a due date appear here. A task without one is found in its space.
 - Tasks with a start date in the future are hidden until that date. Completed tasks stay on their day, struck through.
-- Within a day: first events with no start time that day (all-day events, and later days of an event that began earlier), by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by scope (Inbox first, then scopes in their order), each group in manual order.
+- Within a day: first events with no start time that day (all-day events, and later days of an event that began earlier), by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by space (Inbox first, then spaces in their order), each group in manual order.
 - An event that spans several days is shown on each day it covers, as one bar across the days, marked "day 2 of 3" in the week layout. Its start time shows on its first day and its end time on its last.
-- An overdue task stays on the day it was due, marked red; there is no separate overdue section, so tasks overdue from earlier weeks are seen by going back or in their scope. Events are never overdue; one that has ended is dimmed.
+- An overdue task stays on the day it was due, marked red; there is no separate overdue section, so tasks overdue from earlier weeks are seen by going back or in their space. Events are never overdue; one that has ended is dimmed.
 - Every day has an add button for a new task or event on that day; clicking an item opens it.
-- Dragging a task onto another day changes its date and keeps its time. Reordering is done in the scope view. Dragging never changes a task's scope.
+- Dragging a task onto another day changes its date and keeps its time. Reordering is done in the space view. Dragging never changes a task's space.
 - A day view and an hour grid are not in the first release.
 
-### Scope view
+### Space view
 
-- The tasks of one scope in their manual order.
+- Clicking a space in the menu shows that space's own calendar: the same week and month views with only its tasks, events and linked calendars, whether or not the space is switched on in the shared calendar. New tasks and events added there start in that space.
+- Under the calendar, a "No date" list holds the space's open tasks that have no due date, in their manual order; they have no day to sit on. The list is absent when there are none.
+- Renaming, recoloring, reordering and deleting a space, and managing its calendars, are done in its settings dialog.
 
 ## Reminders and background behaviour
 
@@ -164,11 +174,11 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
 Needed before the milestone named in brackets.
 
 1. **Links to external events (ICS overlay).** Whether a task can be linked to a read-only external event, for a conference that already sits in another calendar. Proposed: not in the first release.
-2. **Repeating events in feeds (ICS overlay).** Feeds contain repeat rules; Daybook has no repeat engine of its own. Options: expand them with a library, or show only the first occurrence.
+2. **The feed library (later).** Feeds are read with `calcard`, whose repository is archived and which depends on the unmaintained `chrono`; accepted for now with an exception in `deny.toml`. Revisit when a maintained alternative has matured.
 3. **Dragging events (later).** Whether an event can be dragged to another day in the calendar or the list, as a task can.
 4. **The rejected status (later).** "CFP rejected" was kept from the earlier list of statuses; whether a rejected proposal should instead go back to "attending".
 5. **Reminder details (reminders).** Defaults, snooze, several reminders per item, reminders for external events.
-6. **Locale (release).** 12/24-hour clock and translations. Times are shown in 24-hour form for now.
+6. **Locale (release).** Translations, and whether the time format should start from the system's setting. It is 24-hour until changed in Settings.
 7. **Quick capture (reminders).** Global hotkey, natural-language dates.
 8. **Data safety (release).** Backup, plain export formats (the database file is unreadable without the key), import from other apps.
 9. **Release engineering (release).** Signing certificates, Linux package formats, auto-update channel.

@@ -22,12 +22,13 @@ use crate::changes::{self, Writer};
 use crate::dates::Now;
 use crate::error::{Error, Result};
 use crate::events::{self, ConferenceStatus, Event, EventEdit, NewEvent};
+use crate::feeds::{self, Feed, FeedEdit, NewFeed};
 use crate::hlc::{self, Clock};
 use crate::keyfile::{self, KdfParams, KeyFile};
 use crate::keys::RootKey;
 use crate::keystore::KeyStore;
-use crate::scopes::{self, Removed, Scope};
-use crate::settings::{self, Settings, Theme, WeekStart};
+use crate::settings::{self, Settings, Theme, TimeFormat, WeekStart};
+use crate::spaces::{self, Removed, Space};
 use crate::tasks::{self, NewTask, Task, TaskEdit};
 use crate::trash::{self, Trash};
 use crate::{db, migrations, recovery};
@@ -244,42 +245,56 @@ impl Vault {
         self.fixed_now.clone().unwrap_or_else(Now::system)
     }
 
-    // ------------------------------------------------------------- scopes
+    // ------------------------------------------------------------- spaces
 
-    pub fn scopes(&self) -> Result<Vec<Scope>> {
-        scopes::list(&self.opened()?.conn)
+    pub fn spaces(&self) -> Result<Vec<Space>> {
+        spaces::list(&self.opened()?.conn)
     }
 
-    pub fn create_scope(&mut self, name: &str) -> Result<String> {
+    pub fn create_space(&mut self, name: &str) -> Result<String> {
+        self.create_space_colored(name, None)
+    }
+
+    /// Adds a space in the given color, or in the first free one.
+    pub fn create_space_colored(
+        &mut self,
+        name: &str,
+        color: Option<spaces::Color>,
+    ) -> Result<String> {
         let now = self.now();
-        self.write(|w| scopes::create(w, name, &now))
+        self.write(|w| spaces::create(w, name, color, &now))
     }
 
-    pub fn rename_scope(&mut self, id: &str, name: &str) -> Result<()> {
-        self.write(|w| scopes::rename(w, id, name))
+    pub fn set_space_color(&mut self, id: &str, color: spaces::Color) -> Result<()> {
+        self.write(|w| spaces::set_color(w, id, color))
     }
 
-    /// Moves a scope to sit just before `before`, or to the end.
-    pub fn move_scope(&mut self, id: &str, before: Option<&str>) -> Result<()> {
-        self.write(|w| scopes::move_before(w, id, before))
+    pub fn rename_space(&mut self, id: &str, name: &str) -> Result<()> {
+        self.write(|w| spaces::rename(w, id, name))
     }
 
-    /// Deletes a scope with every task and event in it. Returns how many went with it.
-    pub fn delete_scope(&mut self, id: &str) -> Result<Removed> {
+    /// Moves a space to sit just before `before`, or to the end.
+    pub fn move_space(&mut self, id: &str, before: Option<&str>) -> Result<()> {
+        self.write(|w| spaces::move_before(w, id, before))
+    }
+
+    /// Deletes a space with every task, event and calendar feed in it.
+    /// Returns how many went with it.
+    pub fn delete_space(&mut self, id: &str) -> Result<Removed> {
         let now = self.now();
-        self.write(|w| scopes::delete(w, id, &now))
+        self.write(|w| spaces::delete(w, id, &now))
     }
 
-    /// Brings back a deleted scope and the tasks and events deleted with it.
-    pub fn restore_scope(&mut self, id: &str) -> Result<()> {
-        self.write(|w| scopes::restore(w, id))
+    /// Brings back a deleted space and the tasks and events deleted with it.
+    pub fn restore_space(&mut self, id: &str) -> Result<()> {
+        self.write(|w| spaces::restore(w, id))
     }
 
-    /// Switches a scope on or off in the calendar. A device-local setting.
-    pub fn set_scope_visible(&mut self, id: &str, visible: bool) -> Result<()> {
+    /// Switches a space on or off in the calendar. A device-local setting.
+    pub fn set_space_visible(&mut self, id: &str, visible: bool) -> Result<()> {
         let conn = &self.opened()?.conn;
-        scopes::require_live(conn, id)?;
-        settings::set_scope_hidden(conn, id, !visible)
+        spaces::require_live(conn, id)?;
+        settings::set_space_hidden(conn, id, !visible)
     }
 
     // -------------------------------------------------------------- tasks
@@ -288,17 +303,31 @@ impl Vault {
         tasks::get(&self.opened()?.conn, id, &self.now())
     }
 
-    /// The days `from..=to` (`YYYY-MM-DD`) with their tasks and events.
+    /// The days `from..=to` (`YYYY-MM-DD`) with their tasks and events, from
+    /// the spaces that are switched on.
     pub fn calendar(&self, from: &str, to: &str) -> Result<Calendar> {
         let conn = &self.opened()?.conn;
-        let hidden = settings::hidden_scopes(conn)?;
+        let hidden = settings::hidden_spaces(conn)?;
         agenda::calendar(conn, &hidden, from, to, &self.now())
     }
 
-    pub fn scope_tasks(&self, scope_id: &str, include_completed: bool) -> Result<Vec<Task>> {
+    /// The same days with only one space's tasks and events, whether or not
+    /// that space is switched on.
+    pub fn space_calendar(&self, space_id: &str, from: &str, to: &str) -> Result<Calendar> {
         let conn = &self.opened()?.conn;
-        scopes::require_live(conn, scope_id)?;
-        tasks::in_scope(conn, scope_id, include_completed, &self.now())
+        spaces::require_live(conn, space_id)?;
+        let others: Vec<String> = spaces::list(conn)?
+            .into_iter()
+            .map(|space| space.id)
+            .filter(|id| id != space_id)
+            .collect();
+        agenda::calendar(conn, &others, from, to, &self.now())
+    }
+
+    pub fn space_tasks(&self, space_id: &str, include_completed: bool) -> Result<Vec<Task>> {
+        let conn = &self.opened()?.conn;
+        spaces::require_live(conn, space_id)?;
+        tasks::in_space(conn, space_id, include_completed, &self.now())
     }
 
     pub fn create_task(&mut self, new: &NewTask) -> Result<Task> {
@@ -322,7 +351,7 @@ impl Vault {
         self.write(|w| tasks::reschedule(w, id, date))
     }
 
-    /// Moves a task to sit just before `before` in its scope, or to the end.
+    /// Moves a task to sit just before `before` in its space, or to the end.
     pub fn move_task(&mut self, id: &str, before: Option<&str>) -> Result<()> {
         self.write(|w| tasks::move_before(w, id, before))
     }
@@ -381,6 +410,52 @@ impl Vault {
         self.write(|w| events::restore(w, id))
     }
 
+    // -------------------------------------------------------------- feeds
+
+    /// The calendar feeds subscribed to, with how their last fetch went.
+    pub fn feeds(&self) -> Result<Vec<Feed>> {
+        feeds::list(&self.opened()?.conn, &self.now())
+    }
+
+    /// Subscribes to a calendar feed. Nothing is fetched yet: fetch it with
+    /// [`Vault::feed_requests`] and [`Vault::record_feed`].
+    pub fn create_feed(&mut self, new: &NewFeed) -> Result<Feed> {
+        let now = self.now();
+        let id = self.write(|w| feeds::create(w, new, &now))?;
+        feeds::get(&self.opened()?.conn, &id, &now)
+    }
+
+    pub fn update_feed(&mut self, id: &str, edit: &FeedEdit) -> Result<Feed> {
+        self.write(|w| feeds::update(w, id, edit))?;
+        feeds::get(&self.opened()?.conn, id, &self.now())
+    }
+
+    pub fn delete_feed(&mut self, id: &str) -> Result<()> {
+        let now = self.now();
+        self.write(|w| feeds::delete(w, id, &now))
+    }
+
+    pub fn restore_feed(&mut self, id: &str) -> Result<()> {
+        self.write(|w| feeds::restore(w, id))
+    }
+
+    /// The feeds to fetch, with their addresses. The addresses are secrets:
+    /// they are for making the request and nothing else.
+    pub fn feed_requests(&self, which: feeds::Which<'_>) -> Result<Vec<feeds::Request>> {
+        feeds::requests(&self.opened()?.conn, which, &self.now())
+    }
+
+    /// Takes the outcome of fetching a feed: its text, or a message fit to
+    /// show saying why it could not be fetched.
+    pub fn record_feed(
+        &mut self,
+        id: &str,
+        fetched: std::result::Result<&str, &str>,
+    ) -> Result<()> {
+        let now = self.now();
+        self.write(|w| feeds::record(w, id, fetched, &now))
+    }
+
     // -------------------------------------------------------------- trash
 
     pub fn trash(&self) -> Result<Trash> {
@@ -409,6 +484,12 @@ impl Vault {
     pub fn set_week_start(&mut self, week_start: WeekStart) -> Result<Settings> {
         let open = self.opened()?;
         settings::set_week_start(&open.conn, week_start)?;
+        settings::load(&open.conn)
+    }
+
+    pub fn set_time_format(&mut self, time_format: TimeFormat) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_time_format(&open.conn, time_format)?;
         settings::load(&open.conn)
     }
 

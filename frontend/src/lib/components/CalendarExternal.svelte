@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { app } from "#lib/app.svelte.ts";
+  import { clock } from "#lib/clock.ts";
+  import { entryTime, type ExternalEntry } from "#lib/events.ts";
+  import SpaceMark from "./SpaceMark.svelte";
+
+  // An event from a calendar feed on one of its days. It is laid out like
+  // one of Daybook's own events but drawn as an outline, because it cannot
+  // be changed here; clicking it shows its details.
+  let {
+    entry,
+    variant,
+    faded = false,
+  }: {
+    entry: ExternalEntry;
+    variant: "card" | "chip";
+    /** Drawn lighter: a day outside the month on screen. */
+    faded?: boolean;
+  } = $props();
+
+  let event = $derived(entry.event);
+  let continues = $derived(entry.day < entry.days);
+  let continued = $derived(entry.day > 1);
+
+  let when = $derived.by(() => {
+    const parts = [];
+    if (entry.days > 1) parts.push(`Day ${entry.day} of ${entry.days}`);
+    const time = entryTime(entry);
+    if (time) parts.push(time);
+    return parts.length > 0 ? parts.join(" · ") : "All day";
+  });
+
+  // Which calendar it comes from is in its details; here its space's color says enough.
+  let detail = $derived(event.location);
+  // An event that is over needs nothing more: it is crossed out.
+  let tooltip = $derived(`${event.title}${event.past ? " · over" : ""}`);
+</script>
+
+<li class="contents">
+  {#if variant === "card"}
+    <button
+      class={[
+        "bg-background hover:bg-muted block cursor-pointer rounded-md border px-2 py-1 text-left",
+        continues && "md:-mr-1 md:rounded-r-none md:border-r-0",
+        continued && "md:-ml-1 md:rounded-l-none md:border-l-0",
+        (event.past || faded) && "opacity-60",
+      ]}
+      type="button"
+      title={tooltip}
+      onclick={() => (app.externalEvent = event)}
+    >
+      <span class="flex items-center gap-1.5 text-xs tabular-nums">
+        <SpaceMark spaceId={event.spaceId} />
+        <span class="text-muted-foreground truncate">{when}</span>
+      </span>
+      <span class="block leading-5 font-medium wrap-anywhere">
+        <span class="sr-only">
+          {event.past ? "Past calendar feed event" : "Calendar feed event"}:
+        </span>
+        <span class={[event.past && "line-through"]}>{event.title}</span>
+      </span>
+      {#if detail}
+        <span class="text-muted-foreground block truncate text-xs">{detail}</span>
+      {/if}
+    </button>
+  {:else}
+    <button
+      class={[
+        "bg-background hover:bg-muted flex cursor-pointer items-baseline gap-1 overflow-hidden rounded border px-1.5 text-left text-xs leading-5 font-medium",
+        continues && "-mr-1 rounded-r-none border-r-0",
+        continued && "-ml-1 rounded-l-none border-l-0",
+        (event.past || faded) && "opacity-60",
+      ]}
+      type="button"
+      title={tooltip}
+      onclick={() => (app.externalEvent = event)}
+    >
+      <SpaceMark spaceId={event.spaceId} class="self-center" />
+      {#if entry.starts}
+        <span class="text-muted-foreground hidden font-normal tabular-nums md:inline">
+          {clock(entry.starts)}
+        </span>
+      {/if}
+      <span class="sr-only">
+        {event.past ? "Past calendar feed event" : "Calendar feed event"}:
+      </span>
+      <span class={["truncate", event.past && "line-through"]}>{event.title}</span>
+    </button>
+  {/if}
+</li>

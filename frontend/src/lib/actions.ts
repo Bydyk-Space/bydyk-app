@@ -5,11 +5,15 @@
 import { app, call } from "./app.svelte.ts";
 import {
   commands,
+  type Color,
   type Event,
   type EventEdit,
+  type Feed,
+  type FeedEdit,
   type NewEvent,
+  type NewFeed,
   type NewTask,
-  type Scope,
+  type Space,
   type ConferenceStatus,
   type Task,
   type TaskEdit,
@@ -83,7 +87,7 @@ export function rescheduleTask(id: string, date: string | null) {
   });
 }
 
-/** Moves a task to sit just before `before` in its scope, or to the end. */
+/** Moves a task to sit just before `before` in its space, or to the end. */
 export function moveTask(id: string, before: string | null) {
   return change(async () => {
     await call(commands.moveTask(id, before));
@@ -126,50 +130,95 @@ export function setConferenceStatus(id: string, status: ConferenceStatus) {
   });
 }
 
-// ------------------------------------------------------------------ scopes
+// ------------------------------------------------------------------- feeds
 
-/** Resolves to the new scope's id, or null if it could not be created. */
-export async function createScope(name: string): Promise<string | null> {
+/** Subscribes to a calendar feed and fetches it. Resolves to the feed, or null if it was refused. */
+export async function addFeed(feed: NewFeed): Promise<Feed | null> {
+  let added: Feed | null = null;
+  await change(async () => {
+    added = await call(commands.createFeed(feed));
+  });
+  return added;
+}
+
+export function saveFeed(id: string, edit: FeedEdit) {
+  return change(async () => {
+    await call(commands.updateFeed(id, edit));
+  });
+}
+
+/** Removes a feed and its events from the calendar; Undo brings them back. */
+export function deleteFeed(feed: Feed) {
+  return change(async () => {
+    await call(commands.deleteFeed(feed.id));
+    app.notify(`Removed ${quoted(feed.name)}`, () => restoreFeed(feed.id));
+  });
+}
+
+export function restoreFeed(id: string) {
+  return change(async () => {
+    await call(commands.restoreFeed(id));
+  });
+}
+
+/** Fetches every feed now, or just one. */
+export function refreshFeeds(id: string | null = null) {
+  return change(async () => {
+    await call(commands.refreshFeeds(id));
+  });
+}
+
+// ------------------------------------------------------------------ spaces
+
+/** Resolves to the new space's id, or null if it could not be created. */
+export async function createSpace(name: string, color: Color | null): Promise<string | null> {
   let id: string | null = null;
   await change(async () => {
-    id = await call(commands.createScope(name));
+    id = await call(commands.createSpace(name, color));
   });
   return id;
 }
 
-export function renameScope(id: string, name: string) {
+export function setSpaceColor(id: string, color: Color) {
   return change(async () => {
-    await call(commands.renameScope(id, name));
+    await call(commands.setSpaceColor(id, color));
   });
 }
 
-/** Moves a scope to sit just before `before`, or to the end. */
-export function moveScope(id: string, before: string | null) {
+export function renameSpace(id: string, name: string) {
   return change(async () => {
-    await call(commands.moveScope(id, before));
+    await call(commands.renameSpace(id, name));
   });
 }
 
-export function deleteScope(scope: Scope) {
+/** Moves a space to sit just before `before`, or to the end. */
+export function moveSpace(id: string, before: string | null) {
   return change(async () => {
-    const removed = await call(commands.deleteScope(scope.id));
+    await call(commands.moveSpace(id, before));
+  });
+}
+
+export function deleteSpace(space: Space) {
+  return change(async () => {
+    const removed = await call(commands.deleteSpace(space.id));
     const parts = [
       removed.tasks > 0 ? counted(removed.tasks, "task", "tasks") : null,
       removed.events > 0 ? counted(removed.events, "event", "events") : null,
+      removed.feeds > 0 ? counted(removed.feeds, "calendar", "calendars") : null,
     ].filter((part) => part !== null);
-    const withContents = parts.length > 0 ? ` and ${parts.join(" and ")}` : "";
-    app.notify(`Deleted ${quoted(scope.name)}${withContents}`, () => restoreScope(scope.id));
+    const withContents = parts.length > 0 ? ` and ${parts.join(", ")}` : "";
+    app.notify(`Deleted ${quoted(space.name)}${withContents}`, () => restoreSpace(space.id));
   });
 }
 
-export function restoreScope(id: string) {
+export function restoreSpace(id: string) {
   return change(async () => {
-    await call(commands.restoreScope(id));
+    await call(commands.restoreSpace(id));
   });
 }
 
-export function setScopeVisible(id: string, visible: boolean) {
+export function setSpaceVisible(id: string, visible: boolean) {
   return change(async () => {
-    await call(commands.setScopeVisible(id, visible));
+    await call(commands.setSpaceVisible(id, visible));
   });
 }

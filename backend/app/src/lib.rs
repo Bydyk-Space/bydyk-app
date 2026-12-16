@@ -3,6 +3,7 @@
 
 mod commands;
 mod error;
+mod feeds;
 mod keychain;
 
 use std::path::{Path, PathBuf};
@@ -33,15 +34,16 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::save_recovery_code,
             commands::acknowledge_recovery_code,
             commands::report_frontend_error,
-            commands::list_scopes,
-            commands::create_scope,
-            commands::rename_scope,
-            commands::move_scope,
-            commands::delete_scope,
-            commands::restore_scope,
-            commands::set_scope_visible,
+            commands::list_spaces,
+            commands::create_space,
+            commands::rename_space,
+            commands::set_space_color,
+            commands::move_space,
+            commands::delete_space,
+            commands::restore_space,
+            commands::set_space_visible,
             commands::calendar,
-            commands::scope_tasks,
+            commands::space_tasks,
             commands::create_task,
             commands::update_task,
             commands::set_task_completed,
@@ -56,10 +58,17 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::set_conference_status,
             commands::delete_event,
             commands::restore_event,
+            commands::list_feeds,
+            commands::create_feed,
+            commands::update_feed,
+            commands::delete_feed,
+            commands::restore_feed,
+            commands::refresh_feeds,
             commands::trash,
             commands::get_settings,
             commands::set_theme,
             commands::set_week_start,
+            commands::set_time_format,
             commands::set_default_zone,
         ])
         // Commands resolve to `{ status: "ok", data } | { status: "error", error }`
@@ -106,6 +115,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(logging())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(window_state())
         .invoke_handler(bridge.invoke_handler())
         .setup(move |app| {
             bridge.mount_events(app)?;
@@ -136,8 +146,10 @@ pub fn run() {
             };
             app.manage(AppState {
                 vault: Mutex::new(vault),
+                fetcher: feeds::Fetcher::new(),
                 startup_error,
             });
+            feeds::keep_fresh(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -169,6 +181,28 @@ fn keystore(data_dir: &Path) -> Box<dyn KeyStore> {
             data_dir.join("dev-root.key"),
         ))
     }
+}
+
+/// Remembers the window's size, position and whether it was maximized or
+/// full screen when it closes, and opens it that way next time. Debug builds
+/// keep their own record, like their own data.
+fn window_state<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri_plugin_window_state::StateFlags;
+
+    let file = if cfg!(debug_assertions) {
+        "window-state-dev.json"
+    } else {
+        "window-state.json"
+    };
+    tauri_plugin_window_state::Builder::default()
+        .with_state_flags(
+            StateFlags::SIZE
+                | StateFlags::POSITION
+                | StateFlags::MAXIMIZED
+                | StateFlags::FULLSCREEN,
+        )
+        .with_filename(file)
+        .build()
 }
 
 /// A local log file with rotation. Nothing leaves the machine.

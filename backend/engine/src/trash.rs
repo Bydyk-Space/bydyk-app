@@ -1,4 +1,5 @@
-//! The Trash: deleted scopes, events and tasks, restorable for a while.
+//! The Trash: deleted spaces, events, tasks and calendar feeds, restorable
+//! for a while.
 //!
 //! Deleting only marks a row. After [`RETENTION_DAYS`] its content is erased:
 //! the text is blanked and the superseded entries in the change log, which
@@ -20,24 +21,27 @@ const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Trash {
-    pub scopes: Vec<TrashedScope>,
-    /// Events deleted on their own. Events deleted with their scope are
-    /// counted on the scope and come back with it.
+    pub spaces: Vec<TrashedSpace>,
+    /// Events deleted on their own. Events deleted with their space are
+    /// counted on the space and come back with it.
     pub events: Vec<TrashedEvent>,
-    /// Tasks deleted on their own. Tasks deleted with their scope or event
+    /// Tasks deleted on their own. Tasks deleted with their space or event
     /// are counted there and come back with it.
     pub tasks: Vec<TrashedTask>,
+    /// Calendar feeds removed on their own. Feeds deleted with their space
+    /// come back with it.
+    pub feeds: Vec<TrashedFeed>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub struct TrashedScope {
+pub struct TrashedSpace {
     pub id: String,
     pub name: String,
-    /// Tasks that were deleted with the scope.
+    /// Tasks that were deleted with the space.
     pub task_count: u32,
-    /// Events that were deleted with the scope.
+    /// Events that were deleted with the space.
     pub event_count: u32,
     /// Whole days until the content is erased.
     pub days_left: u32,
@@ -63,21 +67,39 @@ pub struct TrashedTask {
     pub days_left: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct TrashedFeed {
+    pub id: String,
+    pub name: String,
+    pub days_left: u32,
+}
+
 /// Everything that can still be restored, most recently deleted first.
 pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
+    Ok(Trash {
+        spaces: spaces(conn, now)?,
+        events: events(conn, now)?,
+        tasks: tasks(conn, now)?,
+        feeds: feeds(conn, now)?,
+    })
+}
+
+fn spaces(conn: &Connection, now: &Now) -> Result<Vec<TrashedSpace>> {
     let mut statement = conn.prepare(
         "SELECT s.id, s.name, s.deleted_at,
                 (SELECT count(*) FROM tasks t
                   WHERE t.deletion_id = s.deletion_id AND t.deleted_at IS NOT NULL),
                 (SELECT count(*) FROM events e
                   WHERE e.deletion_id = s.deletion_id AND e.deleted_at IS NOT NULL)
-           FROM scopes s
+           FROM spaces s
           WHERE s.deleted_at IS NOT NULL AND s.purged_at IS NULL
           ORDER BY s.deleted_at DESC, s.id",
     )?;
-    let scopes = statement
+    let rows = statement
         .query_map([], |row| {
-            Ok(TrashedScope {
+            Ok(TrashedSpace {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 days_left: days_left(row.get(2)?, now),
@@ -86,18 +108,21 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
 
+fn events(conn: &Connection, now: &Now) -> Result<Vec<TrashedEvent>> {
     let mut statement = conn.prepare(
         "SELECT e.id, e.title, e.deleted_at,
                 (SELECT count(*) FROM tasks t
                   WHERE t.deletion_id = e.deletion_id AND t.deleted_at IS NOT NULL)
            FROM events e
           WHERE e.deleted_at IS NOT NULL AND e.purged_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM scopes s
+            AND NOT EXISTS (SELECT 1 FROM spaces s
                              WHERE s.deletion_id = e.deletion_id AND s.deleted_at IS NOT NULL)
           ORDER BY e.deleted_at DESC, e.id",
     )?;
-    let events = statement
+    let rows = statement
         .query_map([], |row| {
             Ok(TrashedEvent {
                 id: row.get(0)?,
@@ -107,18 +132,21 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
 
+fn tasks(conn: &Connection, now: &Now) -> Result<Vec<TrashedTask>> {
     let mut statement = conn.prepare(
         "SELECT t.id, t.title, t.deleted_at
            FROM tasks t
           WHERE t.deleted_at IS NOT NULL AND t.purged_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM scopes s
+            AND NOT EXISTS (SELECT 1 FROM spaces s
                              WHERE s.deletion_id = t.deletion_id AND s.deleted_at IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM events e
                              WHERE e.deletion_id = t.deletion_id AND e.deleted_at IS NOT NULL)
           ORDER BY t.deleted_at DESC, t.id",
     )?;
-    let tasks = statement
+    let rows = statement
         .query_map([], |row| {
             Ok(TrashedTask {
                 id: row.get(0)?,
@@ -127,12 +155,33 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Trash> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
 
-    Ok(Trash {
-        scopes,
-        events,
-        tasks,
-    })
+fn feeds(conn: &Connection, now: &Now) -> Result<Vec<TrashedFeed>> {
+    let mut statement = conn.prepare(
+        "SELECT f.id, f.name, f.deleted_at
+           FROM feeds f
+          WHERE f.deleted_at IS NOT NULL AND f.purged_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM spaces s
+                             WHERE s.deletion_id = f.deletion_id AND s.deleted_at IS NOT NULL)
+          ORDER BY f.deleted_at DESC, f.id",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            let name: String = row.get(1)?;
+            Ok(TrashedFeed {
+                id: row.get(0)?,
+                name: if name.is_empty() {
+                    "Calendar feed".to_string()
+                } else {
+                    name
+                },
+                days_left: days_left(row.get(2)?, now),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// The two fields that mark a row as deleted. Rows deleted in one action
@@ -190,13 +239,24 @@ pub(crate) fn purge_expired(writer: &mut Writer<'_>, now: &Now) -> Result<u32> {
         forget_history(writer.tx(), "events", &id)?;
         erased = erased.saturating_add(1);
     }
-    for id in expired(writer.tx(), "scopes", cutoff)? {
+    for id in expired(writer.tx(), "feeds", cutoff)? {
+        let blank: [(&str, Json); 3] = [
+            ("name", json!("")),
+            ("url", json!("")),
+            ("purged_at", purged.clone()),
+        ];
+        writer.set("feeds", &id, &blank)?;
+        forget_history(writer.tx(), "feeds", &id)?;
+        crate::feeds::forget_fetched(writer.tx(), &id)?;
+        erased = erased.saturating_add(1);
+    }
+    for id in expired(writer.tx(), "spaces", cutoff)? {
         writer.set(
-            "scopes",
+            "spaces",
             &id,
             &[("name", json!("")), ("purged_at", purged.clone())],
         )?;
-        forget_history(writer.tx(), "scopes", &id)?;
+        forget_history(writer.tx(), "spaces", &id)?;
         erased = erased.saturating_add(1);
     }
     Ok(erased)
@@ -254,7 +314,7 @@ mod tests {
         let edit = TaskEdit {
             title: "Second secret title".into(),
             notes: "Secret notes".into(),
-            scope_id: crate::ids::INBOX_SCOPE_ID.into(),
+            space_id: crate::ids::INBOX_SPACE_ID.into(),
             due: None,
             start_date: None,
             event_id: None,

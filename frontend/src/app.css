@@ -38,6 +38,23 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+
+  /* Space colors: clearly different from one another without being neon;
+     a little lighter on a dark background. */
+  /* A space switched off in the calendar, whatever its own color. */
+  --space-off: oklch(0.75 0 0);
+  --space-slate: oklch(0.55 0.03 255);
+  --space-steel: oklch(0.58 0.13 245);
+  --space-sage: oklch(0.65 0.13 155);
+  --space-clay: oklch(0.56 0.16 25);
+  --space-plum: oklch(0.52 0.15 320);
+  --space-ochre: oklch(0.74 0.14 90);
+  --space-teal: oklch(0.62 0.11 195);
+  --space-rose: oklch(0.68 0.15 355);
+  --space-olive: oklch(0.55 0.12 110);
+  --space-indigo: oklch(0.48 0.16 275);
+  --space-terracotta: oklch(0.66 0.15 50);
+  --space-mocha: oklch(0.45 0.07 60);
 }
 
 .dark {
@@ -72,6 +89,20 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+
+  --space-off: oklch(0.45 0 0);
+  --space-slate: oklch(0.63 0.03 255);
+  --space-steel: oklch(0.66 0.13 245);
+  --space-sage: oklch(0.73 0.13 155);
+  --space-clay: oklch(0.64 0.16 25);
+  --space-plum: oklch(0.6 0.15 320);
+  --space-ochre: oklch(0.82 0.14 90);
+  --space-teal: oklch(0.7 0.11 195);
+  --space-rose: oklch(0.76 0.15 355);
+  --space-olive: oklch(0.63 0.12 110);
+  --space-indigo: oklch(0.56 0.16 275);
+  --space-terracotta: oklch(0.74 0.15 50);
+  --space-mocha: oklch(0.53 0.07 60);
 }
 
 @theme inline {
@@ -123,6 +154,18 @@
   html,
   body {
     height: 100%;
+  }
+  /* Anything that can be clicked shows the pointing hand. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"],
+  [role="checkbox"],
+  [role="radio"],
+  [role="menuitem"],
+  [role="option"],
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
   }
   body {
     @apply bg-background text-foreground text-sm;

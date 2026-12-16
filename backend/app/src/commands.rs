@@ -11,8 +11,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use engine::agenda::Calendar;
 use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
-use engine::scopes::{Removed, Scope};
-use engine::settings::{Settings, Theme, WeekStart};
+use engine::feeds::{Feed, FeedEdit, NewFeed, Which};
+use engine::settings::{Settings, Theme, TimeFormat, WeekStart};
+use engine::spaces::{Color, Removed, Space};
 use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::trash::Trash;
 use engine::{Status, Vault};
@@ -21,16 +22,19 @@ use tauri_plugin_dialog::DialogExt;
 use zeroize::Zeroizing;
 
 use crate::error::CommandError;
+use crate::feeds::{self, Fetcher};
 
 pub(crate) struct AppState {
     pub(crate) vault: Mutex<Vault>,
+    /// Makes the network requests for calendar feeds.
+    pub(crate) fetcher: Fetcher,
     /// Set when the vault could not be started at launch (for example a
     /// database from a newer version). The UI shows it instead of the app.
     pub(crate) startup_error: Option<String>,
 }
 
 impl AppState {
-    fn vault(&self) -> MutexGuard<'_, Vault> {
+    pub(crate) fn vault(&self) -> MutexGuard<'_, Vault> {
         self.vault
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -145,84 +149,105 @@ pub(crate) fn report_frontend_error(message: String) {
     log::error!("in the window: {shortened}");
 }
 
-// ------------------------------------------------------------------ scopes
+// ------------------------------------------------------------------ spaces
 
-/// Live scopes, the Inbox first, with their open-task and event counts.
+/// Live spaces, the Inbox first, with their open-task and event counts.
 #[tauri::command(async)]
-pub(crate) fn list_scopes(state: State<'_, AppState>) -> CommandResult<Vec<Scope>> {
-    Ok(state.vault().scopes()?)
+pub(crate) fn list_spaces(state: State<'_, AppState>) -> CommandResult<Vec<Space>> {
+    Ok(state.vault().spaces()?)
 }
 
-/// Adds a scope at the end of the list. Returns its id.
+/// Adds a space at the end of the list, in the given color or the first
+/// free one. Returns its id.
 #[tauri::command(async)]
-pub(crate) fn create_scope(state: State<'_, AppState>, name: String) -> CommandResult<String> {
-    Ok(state.vault().create_scope(&name)?)
+pub(crate) fn create_space(
+    state: State<'_, AppState>,
+    name: String,
+    color: Option<Color>,
+) -> CommandResult<String> {
+    Ok(state.vault().create_space_colored(&name, color)?)
 }
 
 #[tauri::command(async)]
-pub(crate) fn rename_scope(
+pub(crate) fn set_space_color(
+    state: State<'_, AppState>,
+    id: String,
+    color: Color,
+) -> CommandResult<()> {
+    Ok(state.vault().set_space_color(&id, color)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn rename_space(
     state: State<'_, AppState>,
     id: String,
     name: String,
 ) -> CommandResult<()> {
-    Ok(state.vault().rename_scope(&id, &name)?)
+    Ok(state.vault().rename_space(&id, &name)?)
 }
 
-/// Moves a scope to sit just before `before`, or to the end when it is `null`.
+/// Moves a space to sit just before `before`, or to the end when it is `null`.
 #[tauri::command(async)]
-pub(crate) fn move_scope(
+pub(crate) fn move_space(
     state: State<'_, AppState>,
     id: String,
     before: Option<String>,
 ) -> CommandResult<()> {
-    Ok(state.vault().move_scope(&id, before.as_deref())?)
+    Ok(state.vault().move_space(&id, before.as_deref())?)
 }
 
-/// Deletes a scope with every task and event in it. Returns how many went with it.
+/// Deletes a space with every task, event and calendar feed in it. Returns
+/// how many went with it.
 #[tauri::command(async)]
-pub(crate) fn delete_scope(state: State<'_, AppState>, id: String) -> CommandResult<Removed> {
-    Ok(state.vault().delete_scope(&id)?)
+pub(crate) fn delete_space(state: State<'_, AppState>, id: String) -> CommandResult<Removed> {
+    Ok(state.vault().delete_space(&id)?)
 }
 
-/// Brings back a deleted scope and the tasks and events deleted with it.
+/// Brings back a deleted space and the tasks and events deleted with it.
 #[tauri::command(async)]
-pub(crate) fn restore_scope(state: State<'_, AppState>, id: String) -> CommandResult<()> {
-    Ok(state.vault().restore_scope(&id)?)
+pub(crate) fn restore_space(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().restore_space(&id)?)
 }
 
-/// Switches a scope on or off in the calendar.
+/// Switches a space on or off in the calendar.
 #[tauri::command(async)]
-pub(crate) fn set_scope_visible(
+pub(crate) fn set_space_visible(
     state: State<'_, AppState>,
     id: String,
     visible: bool,
 ) -> CommandResult<()> {
-    Ok(state.vault().set_scope_visible(&id, visible)?)
+    Ok(state.vault().set_space_visible(&id, visible)?)
 }
 
 // ------------------------------------------------------------------ agenda
 
 /// The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and
-/// events. A week or a month of the calendar.
+/// events. A week or a month of the calendar: of every space that is
+/// switched on, or of the one space given.
 #[tauri::command(async)]
 pub(crate) fn calendar(
     state: State<'_, AppState>,
     from: String,
     to: String,
+    space_id: Option<String>,
 ) -> CommandResult<Calendar> {
-    Ok(state.vault().calendar(&from, &to)?)
+    let vault = state.vault();
+    Ok(match space_id {
+        Some(space_id) => vault.space_calendar(&space_id, &from, &to)?,
+        None => vault.calendar(&from, &to)?,
+    })
 }
 
 // ------------------------------------------------------------------- tasks
 
-/// The tasks of one scope in manual order, open ones first.
+/// The tasks of one space in manual order, open ones first.
 #[tauri::command(async)]
-pub(crate) fn scope_tasks(
+pub(crate) fn space_tasks(
     state: State<'_, AppState>,
-    scope_id: String,
+    space_id: String,
     include_completed: bool,
 ) -> CommandResult<Vec<Task>> {
-    Ok(state.vault().scope_tasks(&scope_id, include_completed)?)
+    Ok(state.vault().space_tasks(&space_id, include_completed)?)
 }
 
 #[tauri::command(async)]
@@ -260,7 +285,7 @@ pub(crate) fn reschedule_task(
     Ok(state.vault().reschedule_task(&id, date.as_deref())?)
 }
 
-/// Moves a task to sit just before `before` in its scope, or to the end when it is `null`.
+/// Moves a task to sit just before `before` in its space, or to the end when it is `null`.
 #[tauri::command(async)]
 pub(crate) fn move_task(
     state: State<'_, AppState>,
@@ -336,9 +361,80 @@ pub(crate) fn restore_event(state: State<'_, AppState>, id: String) -> CommandRe
     Ok(state.vault().restore_event(&id)?)
 }
 
+// ------------------------------------------------------------------- feeds
+
+/// The calendar feeds subscribed to, with how their last fetch went. The
+/// addresses themselves are not included.
+#[tauri::command(async)]
+pub(crate) fn list_feeds(state: State<'_, AppState>) -> CommandResult<Vec<Feed>> {
+    Ok(state.vault().feeds()?)
+}
+
+/// Subscribes to a calendar feed and fetches it. A fetch that fails is
+/// reported on the feed, not as an error here.
+#[tauri::command(async)]
+pub(crate) fn create_feed(state: State<'_, AppState>, feed: NewFeed) -> CommandResult<Feed> {
+    let created = state.vault().create_feed(&feed)?;
+    feeds::refresh(&state, Which::One(&created.id))?;
+    let feeds = state.vault().feeds()?;
+    Ok(feeds
+        .into_iter()
+        .find(|feed| feed.id == created.id)
+        .unwrap_or(created))
+}
+
+/// Saves the feed dialog's form, fetching again if the address or the
+/// user's email changed.
+#[tauri::command(async)]
+pub(crate) fn update_feed(
+    state: State<'_, AppState>,
+    id: String,
+    edit: FeedEdit,
+) -> CommandResult<Feed> {
+    let email_before = state
+        .vault()
+        .feeds()?
+        .into_iter()
+        .find(|feed| feed.id == id)
+        .map(|feed| feed.email);
+    let updated = state.vault().update_feed(&id, &edit)?;
+    // The user's answers are read at fetch time, with the email of the moment.
+    if edit.url.is_some() || email_before.as_deref() != Some(updated.email.as_str()) {
+        feeds::refresh(&state, Which::One(&id))?;
+    }
+    let feeds = state.vault().feeds()?;
+    Ok(feeds
+        .into_iter()
+        .find(|feed| feed.id == id)
+        .unwrap_or(updated))
+}
+
+/// Moves a feed to the Trash. Its events leave the calendar.
+#[tauri::command(async)]
+pub(crate) fn delete_feed(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().delete_feed(&id)?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn restore_feed(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().restore_feed(&id)?)
+}
+
+/// Fetches every feed now, or one when `id` is given, and returns the feeds
+/// with the outcome.
+#[tauri::command(async)]
+pub(crate) fn refresh_feeds(
+    state: State<'_, AppState>,
+    id: Option<String>,
+) -> CommandResult<Vec<Feed>> {
+    let which = id.as_deref().map_or(Which::All, Which::One);
+    feeds::refresh(&state, which)?;
+    Ok(state.vault().feeds()?)
+}
+
 // ------------------------------------------------------------------- trash
 
-/// Deleted scopes, events and tasks that can still be restored.
+/// Deleted spaces, events, tasks and calendar feeds that can still be restored.
 #[tauri::command(async)]
 pub(crate) fn trash(state: State<'_, AppState>) -> CommandResult<Trash> {
     Ok(state.vault().trash()?)
@@ -363,6 +459,15 @@ pub(crate) fn set_week_start(
     week_start: WeekStart,
 ) -> CommandResult<Settings> {
     Ok(state.vault().set_week_start(week_start)?)
+}
+
+/// Sets whether times are written in 24-hour form or with AM and PM.
+#[tauri::command(async)]
+pub(crate) fn set_time_format(
+    state: State<'_, AppState>,
+    time_format: TimeFormat,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_time_format(time_format)?)
 }
 
 /// Sets the time zone offered for a task's or event's time, or clears it with `null`.
