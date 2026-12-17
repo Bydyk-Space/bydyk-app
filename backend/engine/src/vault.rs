@@ -27,7 +27,7 @@ use crate::hlc::{self, Clock};
 use crate::keyfile::{self, KdfParams, KeyFile};
 use crate::keys::RootKey;
 use crate::keystore::KeyStore;
-use crate::settings::{self, Settings, Theme, TimeFormat, WeekStart};
+use crate::settings::{self, Settings, TextSize, Theme, TimeFormat, WeekStart};
 use crate::spaces::{self, Removed, Space};
 use crate::tasks::{self, NewTask, Task, TaskEdit};
 use crate::trash::{self, Trash};
@@ -308,7 +308,11 @@ impl Vault {
     pub fn calendar(&self, from: &str, to: &str) -> Result<Calendar> {
         let conn = &self.opened()?.conn;
         let hidden = settings::hidden_spaces(conn)?;
-        agenda::calendar(conn, &hidden, from, to, &self.now())
+        let shown = agenda::Shown {
+            hidden_spaces: &hidden,
+            lead_days: settings::lead_days(conn)?,
+        };
+        agenda::calendar(conn, &shown, from, to, &self.now())
     }
 
     /// The same days with only one space's tasks and events, whether or not
@@ -321,7 +325,11 @@ impl Vault {
             .map(|space| space.id)
             .filter(|id| id != space_id)
             .collect();
-        agenda::calendar(conn, &others, from, to, &self.now())
+        let shown = agenda::Shown {
+            hidden_spaces: &others,
+            lead_days: settings::lead_days(conn)?,
+        };
+        agenda::calendar(conn, &shown, from, to, &self.now())
     }
 
     pub fn space_tasks(&self, space_id: &str, include_completed: bool) -> Result<Vec<Task>> {
@@ -487,9 +495,22 @@ impl Vault {
         settings::load(&open.conn)
     }
 
+    /// Sets how many days before a deadline work on a task starts by default.
+    pub fn set_lead_days(&mut self, days: u32) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_lead_days(&open.conn, days)?;
+        settings::load(&open.conn)
+    }
+
     pub fn set_time_format(&mut self, time_format: TimeFormat) -> Result<Settings> {
         let open = self.opened()?;
         settings::set_time_format(&open.conn, time_format)?;
+        settings::load(&open.conn)
+    }
+
+    pub fn set_text_size(&mut self, text_size: TextSize) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_text_size(&open.conn, text_size)?;
         settings::load(&open.conn)
     }
 

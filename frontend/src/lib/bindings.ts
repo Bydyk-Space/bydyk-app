@@ -125,6 +125,13 @@ export const commands = {
 	setWeekStart: (weekStart: WeekStart, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_week_start", { weekStart }, options)),
 	/** Sets whether times are written in 24-hour form or with AM and PM. */
 	setTimeFormat: (timeFormat: TimeFormat, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_time_format", { timeFormat }, options)),
+	/** Sets how large everything in the window is drawn. */
+	setTextSize: (textSize: TextSize, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_text_size", { textSize }, options)),
+	/**
+	 * Sets how many days before its deadline a task starts to show on today
+	 * when it has no start date of its own.
+	 */
+	setLeadDays: (days: number, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_lead_days", { days }, options)),
 	/** Sets the time zone offered for a task's or event's time, or clears it with `null`. */
 	setDefaultZone: (zone: string | null, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_default_zone", { zone }, options)),
 };
@@ -219,8 +226,14 @@ export type Due = {
 
 /**  One line of a day. */
 export type Entry = 
-/**  A task due that day. */
-{ kind: "task"; task: Task } | 
+/**  A task on the day it is due, or on today while it is being worked on. */
+{ kind: "task"; task: Task; 
+/**
+ *  The task is here because today is in its working window (from
+ *  its start date up to its deadline) or because it is overdue; the
+ *  day it is due is another one.
+ */
+working: boolean } | 
 /**  An event on one of the days it covers. */
 { kind: "event"; event: Event; 
 /**  Which of the event's days this is, from 1. */
@@ -398,7 +411,11 @@ export type NewTask = {
 	/**  Defaults to the Inbox. */
 	spaceId?: string | null,
 	due?: Due | null,
-	/**  `YYYY-MM-DD`. The task stays out of the calendar before this day. */
+	/**
+	 *  `YYYY-MM-DD`: the day work on the task starts. From then until it is
+	 *  done it shows on today in the calendar. Without one, work starts a
+	 *  set number of days before the deadline (see `Settings::lead_days`).
+	 */
 	startDate?: string | null,
 	/**  Plain text. */
 	notes?: string | null,
@@ -422,6 +439,12 @@ export type Settings = {
 	theme: Theme,
 	weekStart: WeekStart,
 	timeFormat: TimeFormat,
+	textSize: TextSize,
+	/**
+	 *  How many days before its deadline a task without a start date of its
+	 *  own begins to show on today.
+	 */
+	leadDays: number,
 	/**
 	 *  IANA zone name offered for a task's or event's time when one is first set.
 	 *  `None` leaves the zone empty, so the time follows the user.
@@ -467,7 +490,11 @@ export type Task = {
 	due?: Due | null,
 	/**  The due date in the user's current time zone. */
 	localDue?: LocalDue | null,
-	/**  `YYYY-MM-DD`. The task stays out of the calendar before this day. */
+	/**
+	 *  `YYYY-MM-DD`: the day work on the task starts. From then until it is
+	 *  done it shows on today in the calendar. Without one, work starts a
+	 *  set number of days before the deadline (see `Settings::lead_days`).
+	 */
 	startDate?: string | null,
 	completed: boolean,
 	/**  Open and past its due date or time. */
@@ -491,6 +518,9 @@ export type TaskEdit = {
 	startDate?: string | null,
 	eventId?: string | null,
 };
+
+/**  How large everything in the window is drawn. */
+export type TextSize = "small" | "medium" | "large";
 
 export type Theme = 
 /**  Follow the operating system. */

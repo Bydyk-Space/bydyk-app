@@ -16,6 +16,7 @@ import {
   type Status,
   type Task,
   type Theme,
+  type TextSize,
   type TimeFormat,
   type WeekStart,
 } from "./bindings.ts";
@@ -92,6 +93,8 @@ class App {
     theme: "system",
     weekStart: "monday",
     timeFormat: "twentyFourHour",
+    textSize: "medium",
+    leadDays: 7,
     defaultZone: null,
   });
   /** Held only while the user has not yet confirmed saving it. */
@@ -151,8 +154,17 @@ class App {
     this.settings = await call(commands.setWeekStart(weekStart));
   }
 
+  /** Sets how many days before its deadline a task starts to show on today. */
+  async setLeadDays(days: number) {
+    this.settings = await call(commands.setLeadDays(days));
+  }
+
   async setTimeFormat(timeFormat: TimeFormat) {
     this.settings = await call(commands.setTimeFormat(timeFormat));
+  }
+
+  async setTextSize(textSize: TextSize) {
+    this.settings = await call(commands.setTextSize(textSize));
   }
 
   /** Sets the zone offered for a task's or event's time, or clears it with null. */

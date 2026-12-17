@@ -7,6 +7,7 @@
 //! A task can be linked to one event. It stays an ordinary task; the link
 //! only means it is listed with the event and deleted along with it.
 
+use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -45,7 +46,9 @@ pub struct Task {
     pub due: Option<Due>,
     /// The due date in the user's current time zone.
     pub local_due: Option<LocalDue>,
-    /// `YYYY-MM-DD`. The task stays out of the calendar before this day.
+    /// `YYYY-MM-DD`: the day work on the task starts. From then until it is
+    /// done it shows on today in the calendar. Without one, work starts a
+    /// set number of days before the deadline (see `Settings::lead_days`).
     pub start_date: Option<String>,
     pub completed: bool,
     /// Open and past its due date or time.
@@ -66,7 +69,9 @@ pub struct NewTask {
     /// Defaults to the Inbox.
     pub space_id: Option<String>,
     pub due: Option<Due>,
-    /// `YYYY-MM-DD`. The task stays out of the calendar before this day.
+    /// `YYYY-MM-DD`: the day work on the task starts. From then until it is
+    /// done it shows on today in the calendar. Without one, work starts a
+    /// set number of days before the deadline (see `Settings::lead_days`).
     pub start_date: Option<String>,
     /// Plain text.
     pub notes: Option<String>,
@@ -97,6 +102,8 @@ struct Stored {
     due: Option<Due>,
     start_date: Option<String>,
     completed: bool,
+    /// When it was completed, in milliseconds since the Unix epoch.
+    completed_at: Option<i64>,
     position: i64,
     /// The Inbox sorts first, then spaces in their manual order.
     space_rank: i64,
@@ -111,6 +118,8 @@ pub(crate) struct Seen {
     pub(crate) task: Task,
     /// The due date and time in the user's zone.
     pub(crate) local: Option<(Date, Option<Time>)>,
+    /// The day it was completed, in the user's zone.
+    pub(crate) completed_on: Option<Date>,
     /// The Inbox sorts first, then spaces in their manual order.
     pub(crate) space_rank: i64,
     pub(crate) position: i64,
@@ -225,6 +234,11 @@ fn see(stored: Stored, now: &Now) -> Seen {
             .and_then(|date| dates::parse_date(date).ok())
             .is_some_and(|start| start > now.today());
 
+    let completed_on = stored
+        .completed_at
+        .and_then(|millis| Timestamp::from_millisecond(millis).ok())
+        .map(|moment| moment.to_zoned_datetime(now.zone().clone()).date());
+
     Seen {
         task: Task {
             id: stored.id,
@@ -244,6 +258,7 @@ fn see(stored: Stored, now: &Now) -> Seen {
             event_title: stored.event_title,
         },
         local,
+        completed_on,
         space_rank: stored.space_rank,
         position: stored.position,
     }
@@ -274,6 +289,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
         },
         start_date: row.get(7)?,
         completed: completed_at.is_some(),
+        completed_at,
         position: row.get(9)?,
         space_rank: row.get(10)?,
         event_id: row.get(11)?,

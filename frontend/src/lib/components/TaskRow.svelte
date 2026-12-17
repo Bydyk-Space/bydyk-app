@@ -5,6 +5,7 @@
   import type { Task } from "#lib/bindings.ts";
   import { shortDate } from "#lib/dates.ts";
   import { drag } from "#lib/drag.svelte.ts";
+  import { openTaskMenu } from "#lib/menu.svelte.ts";
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import { Badge } from "./ui/badge/index.ts";
@@ -85,7 +86,7 @@
 
 <li
   class={[
-    "group hover:bg-muted/60 focus-within:bg-muted/60 flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t-2 px-2 py-1 sm:flex-nowrap",
+    "group select-none hover:bg-muted/60 focus-within:bg-muted/60 flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-t-2 px-2 py-1 sm:flex-nowrap",
     dropTarget ? "border-t-primary" : "rounded-md border-t-transparent",
   ]}
   draggable={!task.completed}
@@ -94,6 +95,7 @@
   ondragover={dragOver}
   ondragleave={() => (dropTarget = false)}
   ondrop={drop}
+  oncontextmenu={(event) => openTaskMenu(event, task)}
 >
   <Checkbox
     class="rounded-full"

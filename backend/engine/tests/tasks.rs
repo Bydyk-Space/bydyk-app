@@ -90,7 +90,13 @@ fn day(vault: &Vault, date: &str) -> Vec<String> {
         .entries
         .iter()
         .map(|entry| match entry {
-            Entry::Task { task } => task.title.clone(),
+            Entry::Task { task, working } => {
+                if *working {
+                    format!("{} (working)", task.title)
+                } else {
+                    task.title.clone()
+                }
+            }
             Entry::Event { event, .. } => event.title.clone(),
             Entry::External { event, .. } => event.title.clone(),
         })
@@ -118,8 +124,19 @@ fn the_calendar_puts_each_task_on_its_due_day() {
     // An overdue task stays on the day it was due.
     assert_eq!(day(&vault, "2026-12-07"), ["last week"]);
     assert_eq!(day(&vault, "2026-12-13"), ["yesterday"]);
-    // A completed task stays on its day too.
-    assert_eq!(day(&vault, "2026-12-14"), ["today", "done"]);
+    // A completed task stays on its day too. Today also carries the open
+    // ones that are overdue or due within the week.
+    assert_eq!(
+        day(&vault, "2026-12-14"),
+        [
+            "today",
+            "done",
+            "last week (working)",
+            "yesterday (working)",
+            "tomorrow (working)",
+            "in a week (working)"
+        ]
+    );
     assert_eq!(day(&vault, "2026-12-15"), ["tomorrow"]);
     assert_eq!(day(&vault, "2026-12-16"), [] as [&str; 0]);
     assert_eq!(day(&vault, "2026-12-21"), ["in a week"]);
@@ -129,8 +146,11 @@ fn the_calendar_puts_each_task_on_its_due_day() {
         .iter()
         .flat_map(|day| &day.entries)
         .filter_map(|entry| match entry {
-            Entry::Task { task } => Some((task.title.clone(), task.overdue)),
-            Entry::Event { .. } | Entry::External { .. } => None,
+            Entry::Task {
+                task,
+                working: false,
+            } => Some((task.title.clone(), task.overdue)),
+            Entry::Task { .. } | Entry::Event { .. } | Entry::External { .. } => None,
         })
         .filter(|(_, overdue)| *overdue)
         .collect();
@@ -227,28 +247,95 @@ fn a_deadline_pinned_to_another_zone_shows_in_local_time() {
         Some("Etc/GMT+12")
     );
 
-    assert_eq!(day(&vault, "2026-12-14"), [] as [&str; 0]);
+    // It is due tomorrow, so today carries it as work in hand.
+    assert_eq!(day(&vault, "2026-12-14"), ["Submit CFP (working)"]);
     assert_eq!(day(&vault, "2026-12-15"), ["Submit CFP"]);
 }
 
 #[test]
-fn a_deferred_task_stays_out_of_the_calendar_until_its_start_date() {
+fn an_open_task_sits_on_today_from_its_start_date_until_it_is_done() {
     let (_dir, mut vault) = vault();
-    let task = add(&mut vault, "later", None, due("2026-12-16"));
-    let mut edit = edit_of(&task);
-    edit.start_date = Some("2026-12-15".into());
-    let task = vault.update_task(&task.id, &edit).expect("update");
-    assert!(task.deferred);
-    assert_eq!(day(&vault, "2026-12-16"), [] as [&str; 0]);
+    // Today is Monday 14 December; work starts a week before a deadline.
+    assert_eq!(vault.settings().expect("settings").lead_days, 7);
+    add(&mut vault, "today", None, due("2026-12-14"));
+    add(&mut vault, "late", None, due("2026-12-10"));
+    let cfp = add(&mut vault, "cfp", None, due("2026-12-18"));
+    add(&mut vault, "far", None, due("2026-12-26"));
+    let planned = add(&mut vault, "planned", None, due("2026-12-26"));
+    let mut edit = edit_of(&planned);
+    edit.start_date = Some("2026-12-10".into());
+    vault.update_task(&planned.id, &edit).expect("update");
+    let done = add(&mut vault, "done late", None, due("2026-12-11"));
+    vault.set_now(Some(at("2026-12-13T08:00:00+02:00[Europe/Kyiv]")));
+    vault.set_task_completed(&done.id, true).expect("complete");
+    vault.set_now(Some(at(NOW)));
 
-    // It is still in its space.
+    // After what belongs to today: the overdue one, then by deadline.
     assert_eq!(
-        titles(&vault.space_tasks(INBOX_SPACE_ID, false).expect("tasks")),
-        ["later"]
+        day(&vault, "2026-12-14"),
+        [
+            "today",
+            "late (working)",
+            "cfp (working)",
+            "planned (working)"
+        ]
     );
+    // Each stays on its deadline day as well, and nothing is carried on other days.
+    assert_eq!(day(&vault, "2026-12-10"), ["late"]);
+    assert_eq!(day(&vault, "2026-12-11"), ["done late"]);
+    assert_eq!(day(&vault, "2026-12-15"), [] as [&str; 0]);
+    assert_eq!(day(&vault, "2026-12-18"), ["cfp"]);
+    assert_eq!(day(&vault, "2026-12-26"), ["far", "planned"]);
 
+    // Done, it stays on today for the rest of the day and is gone the next.
+    vault.set_task_completed(&cfp.id, true).expect("complete");
+    assert_eq!(
+        day(&vault, "2026-12-14"),
+        [
+            "today",
+            "late (working)",
+            "cfp (working)",
+            "planned (working)"
+        ]
+    );
     vault.set_now(Some(at("2026-12-15T08:00:00+02:00[Europe/Kyiv]")));
-    assert_eq!(day(&vault, "2026-12-16"), ["later"]);
+    assert_eq!(
+        day(&vault, "2026-12-15"),
+        ["late (working)", "today (working)", "planned (working)"]
+    );
+    assert_eq!(day(&vault, "2026-12-18"), ["cfp"]);
+    vault.set_now(Some(at(NOW)));
+
+    // A longer lead brings the far one in; a task's own start date is not affected.
+    assert_eq!(vault.set_lead_days(20).expect("set").lead_days, 20);
+    assert_eq!(
+        day(&vault, "2026-12-14"),
+        [
+            "today",
+            "late (working)",
+            "cfp (working)",
+            "far (working)",
+            "planned (working)"
+        ]
+    );
+    assert_eq!(vault.set_lead_days(0).expect("set").lead_days, 0);
+    assert_eq!(
+        day(&vault, "2026-12-14"),
+        [
+            "today",
+            "late (working)",
+            "cfp (working)",
+            "planned (working)"
+        ]
+    );
+    assert!(matches!(vault.set_lead_days(61), Err(Error::Invalid(_))));
+
+    // On its deadline day a task is there once, as due.
+    vault.set_now(Some(at("2026-12-26T08:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(
+        day(&vault, "2026-12-26"),
+        ["far", "planned", "late (working)", "today (working)"]
+    );
 }
 
 #[test]

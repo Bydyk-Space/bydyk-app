@@ -5,6 +5,7 @@
   import { resolve } from "$app/paths";
   import { app } from "#lib/app.svelte.ts";
   import { commands, type Space } from "#lib/bindings.ts";
+  import ContextMenu from "#lib/components/ContextMenu.svelte";
   import EventEditor from "#lib/components/EventEditor.svelte";
   import ExternalEventDialog from "#lib/components/ExternalEventDialog.svelte";
   import RecoveryCode from "#lib/components/RecoveryCode.svelte";
@@ -22,6 +23,11 @@
 
   // On narrow windows the sidebar is a drawer opened from the top bar.
   let drawerOpen = $state(false);
+
+  // The text size setting; app.css turns it into the size everything is measured in.
+  $effect(() => {
+    document.documentElement.dataset.textSize = app.settings.textSize;
+  });
 
   // The space whose settings are open, kept while the dialog fades out.
   let settingsSpace = $state<Space | undefined>(undefined);
@@ -43,7 +49,18 @@
     commands.reportFrontendError(text).catch(() => {});
   }
 
+  /**
+   * Keeps the webview's own right-click menu (Reload, Back and the like) away:
+   * tasks and events open Daybook's menu, and nothing else has one. Text
+   * being typed keeps the system menu for cut, copy, paste and spelling.
+   */
+  function noMenu(event: MouseEvent) {
+    const typing = event.target instanceof Element && event.target.closest("input, textarea");
+    if (!typing) event.preventDefault();
+  }
+
   onMount(() => {
+    window.addEventListener("contextmenu", noMenu);
     window.addEventListener("error", (event) => report(event.error ?? event.message));
     window.addEventListener("unhandledrejection", (event) => report(event.reason));
     void app.load();
@@ -51,6 +68,7 @@
     window.addEventListener("focus", refresh);
     return () => {
       clearInterval(timer);
+      window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("focus", refresh);
     };
   });
@@ -128,6 +146,7 @@
     />
   {/if}
   <TaskEditor />
+  <ContextMenu />
 {/if}
 
 <Toaster position="bottom-center" />

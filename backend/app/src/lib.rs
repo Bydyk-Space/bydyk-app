@@ -69,6 +69,8 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::set_theme,
             commands::set_week_start,
             commands::set_time_format,
+            commands::set_text_size,
+            commands::set_lead_days,
             commands::set_default_zone,
         ])
         // Commands resolve to `{ status: "ok", data } | { status: "error", error }`

@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 pub(crate) const DEVICE_ID: &str = "device_id";
 pub(crate) const RECOVERY_CODE_ACKNOWLEDGED: &str = "recovery_code_acknowledged";
@@ -12,6 +12,13 @@ const HIDDEN_SPACES: &str = "hidden_spaces";
 const DEFAULT_ZONE: &str = "default_zone";
 const WEEK_START: &str = "week_start";
 const TIME_FORMAT: &str = "time_format";
+const LEAD_DAYS: &str = "lead_days";
+const TEXT_SIZE: &str = "text_size";
+
+/// How long before its deadline work on a task starts, unless changed.
+pub const DEFAULT_LEAD_DAYS: u32 = 7;
+/// The longest lead that can be set.
+pub const MAX_LEAD_DAYS: u32 = 60;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -102,6 +109,36 @@ impl TimeFormat {
     }
 }
 
+/// How large everything in the window is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum TextSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl TextSize {
+    fn as_str(self) -> &'static str {
+        match self {
+            TextSize::Small => "small",
+            TextSize::Medium => "medium",
+            TextSize::Large => "large",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "small" => Some(TextSize::Small),
+            "medium" => Some(TextSize::Medium),
+            "large" => Some(TextSize::Large),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -109,6 +146,10 @@ pub struct Settings {
     pub theme: Theme,
     pub week_start: WeekStart,
     pub time_format: TimeFormat,
+    pub text_size: TextSize,
+    /// How many days before its deadline a task without a start date of its
+    /// own begins to show on today.
+    pub lead_days: u32,
     /// IANA zone name offered for a task's or event's time when one is first set.
     /// `None` leaves the zone empty, so the time follows the user.
     pub default_zone: Option<String>,
@@ -124,10 +165,15 @@ pub fn load(conn: &Connection) -> Result<Settings> {
     let time_format = get(conn, TIME_FORMAT)?
         .and_then(|text| TimeFormat::parse(&text))
         .unwrap_or_default();
+    let text_size = get(conn, TEXT_SIZE)?
+        .and_then(|text| TextSize::parse(&text))
+        .unwrap_or_default();
     Ok(Settings {
         theme,
         week_start,
         time_format,
+        text_size,
+        lead_days: lead_days(conn)?,
         default_zone: get(conn, DEFAULT_ZONE)?.filter(|zone| !zone.is_empty()),
     })
 }
@@ -148,8 +194,29 @@ pub fn set_week_start(conn: &Connection, week_start: WeekStart) -> Result<()> {
     set(conn, WEEK_START, week_start.as_str())
 }
 
+/// The days before a deadline that work starts by default.
+pub(crate) fn lead_days(conn: &Connection) -> Result<u32> {
+    Ok(get(conn, LEAD_DAYS)?
+        .and_then(|text| text.parse().ok())
+        .filter(|days| *days <= MAX_LEAD_DAYS)
+        .unwrap_or(DEFAULT_LEAD_DAYS))
+}
+
+pub fn set_lead_days(conn: &Connection, days: u32) -> Result<()> {
+    if days > MAX_LEAD_DAYS {
+        return Err(Error::Invalid(format!(
+            "work can start at most {MAX_LEAD_DAYS} days before a deadline"
+        )));
+    }
+    set(conn, LEAD_DAYS, &days.to_string())
+}
+
 pub fn set_time_format(conn: &Connection, time_format: TimeFormat) -> Result<()> {
     set(conn, TIME_FORMAT, time_format.as_str())
+}
+
+pub fn set_text_size(conn: &Connection, text_size: TextSize) -> Result<()> {
+    set(conn, TEXT_SIZE, text_size.as_str())
 }
 
 pub(crate) fn get(conn: &Connection, key: &str) -> Result<Option<String>> {
@@ -184,6 +251,6 @@ pub(crate) fn set_space_hidden(conn: &Connection, space_id: &str, hidden: bool) 
     if hidden {
         ids.push(space_id.to_string());
     }
-    let text = serde_json::to_string(&ids).map_err(|e| crate::Error::Internal(e.to_string()))?;
+    let text = serde_json::to_string(&ids).map_err(|e| Error::Internal(e.to_string()))?;
     set(conn, HIDDEN_SPACES, &text)
 }

@@ -172,8 +172,17 @@
     /* A desktop app, not a page: no rubber-band scrolling. */
     overscroll-behavior: none;
   }
+  /* Sizes are in rem throughout, so the text size setting scales the whole
+     window from here. Medium is what shows before the setting is known. */
   html {
     @apply font-sans;
+    font-size: 112.5%;
+  }
+  html[data-text-size="small"] {
+    font-size: 100%;
+  }
+  html[data-text-size="large"] {
+    font-size: 125%;
   }
 }
 

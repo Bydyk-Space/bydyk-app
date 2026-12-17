@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use engine::agenda::Calendar;
 use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
 use engine::feeds::{Feed, FeedEdit, NewFeed, Which};
-use engine::settings::{Settings, Theme, TimeFormat, WeekStart};
+use engine::settings::{Settings, TextSize, Theme, TimeFormat, WeekStart};
 use engine::spaces::{Color, Removed, Space};
 use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::trash::Trash;
@@ -461,6 +461,13 @@ pub(crate) fn set_week_start(
     Ok(state.vault().set_week_start(week_start)?)
 }
 
+/// Sets how many days before its deadline a task starts to show on today
+/// when it has no start date of its own.
+#[tauri::command(async)]
+pub(crate) fn set_lead_days(state: State<'_, AppState>, days: u32) -> CommandResult<Settings> {
+    Ok(state.vault().set_lead_days(days)?)
+}
+
 /// Sets whether times are written in 24-hour form or with AM and PM.
 #[tauri::command(async)]
 pub(crate) fn set_time_format(
@@ -468,6 +475,15 @@ pub(crate) fn set_time_format(
     time_format: TimeFormat,
 ) -> CommandResult<Settings> {
     Ok(state.vault().set_time_format(time_format)?)
+}
+
+/// Sets how large everything in the window is drawn.
+#[tauri::command(async)]
+pub(crate) fn set_text_size(
+    state: State<'_, AppState>,
+    text_size: TextSize,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_text_size(text_size)?)
 }
 
 /// Sets the time zone offered for a task's or event's time, or clears it with `null`.

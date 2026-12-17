@@ -1,8 +1,10 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { setSpaceVisible } from "#lib/actions.ts";
+  import { moveSpace, setSpaceVisible } from "#lib/actions.ts";
   import { app } from "#lib/app.svelte.ts";
+  import type { Space } from "#lib/bindings.ts";
+  import { drag } from "#lib/drag.svelte.ts";
   import { tone } from "#lib/spaces.ts";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -18,6 +20,67 @@
   let addingSpace = $state(false);
   let showingSettings = $state(false);
 
+  // Spaces are put in order by dragging them. The Inbox stays first and does
+  // not move; the space settings have buttons for the same thing by keyboard.
+  let movable = $derived(app.spaces.filter((space) => !space.isInbox));
+
+  /** The space a dragged one would land just above, or "end" for after the last. */
+  let landing = $state<string | null>(null);
+
+  function dragStart(event: DragEvent, space: Space) {
+    drag.spaceId = space.id;
+    event.dataTransfer?.setData("text/plain", space.name);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  }
+
+  function dragEnd() {
+    drag.spaceId = null;
+    landing = null;
+  }
+
+  /** The upper half of a row means above it, the lower half below it. */
+  function dragOver(event: DragEvent, space: Space) {
+    if (drag.spaceId === null) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const above = !space.isInbox && event.clientY < row.top + row.height / 2;
+    const place = movable.findIndex((candidate) => candidate.id === space.id);
+    const target = above ? space : movable[place + 1];
+    landing = moves(target?.id ?? "end") ? (target?.id ?? "end") : null;
+  }
+
+  function dragOverTrash(event: DragEvent) {
+    if (drag.spaceId === null) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    landing = moves("end") ? "end" : null;
+  }
+
+  /** Whether landing there would change the order at all. */
+  function moves(before: string) {
+    const place = movable.findIndex((candidate) => candidate.id === drag.spaceId);
+    const next = movable[place + 1]?.id ?? "end";
+    return before !== drag.spaceId && before !== next;
+  }
+
+  function dragLeave(event: DragEvent) {
+    const into = event.relatedTarget as Node | null;
+    if (!(into && (event.currentTarget as HTMLElement).contains(into))) landing = null;
+  }
+
+  function drop(event: DragEvent) {
+    const id = drag.spaceId;
+    const before = landing;
+    dragEnd();
+    if (id === null) return;
+    event.preventDefault();
+    if (before !== null) void moveSpace(id, before === "end" ? null : before);
+  }
+
+  // The calendar with everything in it is where the app rests and has no
+  // menu entry. A space or the Trash is a way of looking that is switched on
+  // by its entry and off again by the same one.
   const current = (path: string) => (page.url.pathname === path ? "page" : undefined);
 
   const link =
@@ -28,34 +91,13 @@
   class="bg-sidebar text-sidebar-foreground flex h-full flex-col gap-1 overflow-y-auto border-r p-3 select-none"
   aria-label="Main"
 >
-  <!-- The calendar is home and has no menu entry of its own: the name leads
-       back to it. Settings appear beside it when the row is pointed at or
-       reached by keyboard, and always where there is no pointer to hover with. -->
-  <div class="group/home mb-2 flex items-center gap-1">
-    <a
-      class="hover:bg-sidebar-accent min-w-0 flex-1 rounded-md px-2 py-1 text-base font-semibold"
-      href={resolve("/")}
-      aria-current={current(resolve("/"))}
-      title="Calendar"
-      onclick={onnavigate}
-    >
-      Daybook
-    </a>
+  <!-- Adding a space and the settings sit beside the heading, out of the way
+       until the row is pointed at or reached by keyboard, and always there
+       where there is no pointer to hover with. -->
+  <div class="group/head flex items-center gap-0.5 pr-0.5 pl-2">
+    <h2 class="text-muted-foreground flex-1 text-xs font-medium">Spaces</h2>
     <Button
-      class="text-muted-foreground opacity-0 group-focus-within/home:opacity-100 group-hover/home:opacity-100 [@media(hover:none)]:opacity-100"
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Settings"
-      title="Settings"
-      onclick={() => (showingSettings = true)}
-    >
-      <SettingsIcon />
-    </Button>
-  </div>
-
-  <div class="flex items-center justify-between pr-0.5 pl-2">
-    <h2 class="text-muted-foreground text-xs font-medium">Spaces</h2>
-    <Button
+      class="text-muted-foreground opacity-0 group-focus-within/head:opacity-100 group-hover/head:opacity-100 [@media(hover:none)]:opacity-100"
       variant="ghost"
       size="icon-xs"
       aria-label="Add space"
@@ -64,11 +106,38 @@
     >
       <PlusIcon />
     </Button>
+    <Button
+      class="text-muted-foreground opacity-0 group-focus-within/head:opacity-100 group-hover/head:opacity-100 [@media(hover:none)]:opacity-100"
+      variant="ghost"
+      size="icon-xs"
+      aria-label="Settings"
+      title="Settings"
+      onclick={() => (showingSettings = true)}
+    >
+      <SettingsIcon />
+    </Button>
   </div>
-  <ul class="grid gap-px">
-    {#each app.spaces as space (space.id)}
+  <ul class="grid gap-px" ondragleave={dragLeave} ondrop={drop}>
+    {#each app.spaces as space, index (space.id)}
       {@const href = resolve("/space/[id]", { id: space.id })}
-      <li class="group/space flex items-center gap-1 pl-1.5">
+      <li
+        class={[
+          "group/space relative flex items-center gap-1 pl-1.5",
+          drag.spaceId === space.id && "opacity-50",
+        ]}
+        draggable={!space.isInbox}
+        ondragstart={(event) => dragStart(event, space)}
+        ondragend={dragEnd}
+        ondragover={(event) => dragOver(event, space)}
+      >
+        <!-- The line a dragged space would land on. -->
+        {#if landing === space.id}
+          <span class="bg-ring pointer-events-none absolute inset-x-1 -top-px h-0.5 rounded-full"
+          ></span>
+        {:else if landing === "end" && index === app.spaces.length - 1}
+          <span class="bg-ring pointer-events-none absolute inset-x-1 -bottom-px h-0.5 rounded-full"
+          ></span>
+        {/if}
         <!-- The switch and the space's color in one: a dot filled with the
              color while the space is shown, a hollow grey ring while it is
              switched off. Still a checkbox to the keyboard and screen readers. -->
@@ -84,8 +153,10 @@
         />
         <a
           class={[link, "min-w-0 flex-1"]}
-          {href}
+          href={current(href) ? resolve("/") : resolve("/space/[id]", { id: space.id })}
+          draggable="false"
           aria-current={current(href)}
+          title={current(href) ? "Show every space" : `Show only ${space.name}`}
           onclick={onnavigate}
         >
           <span class="min-w-0 flex-1 truncate">{space.name}</span>
@@ -111,17 +182,22 @@
         </Button>
       </li>
     {/each}
+    <!-- Last in the list and fixed there: a space dragged onto it lands
+         after the last space. The bin sits where the spaces have their dot. -->
+    <li ondragover={dragOverTrash}>
+      <a
+        class="hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent flex items-center gap-1 rounded-md pl-1.5 aria-[current=page]:font-medium"
+        href={current(resolve("/trash")) ? resolve("/") : resolve("/trash")}
+        draggable="false"
+        aria-current={current(resolve("/trash"))}
+        title={current(resolve("/trash")) ? "Back to the calendar" : undefined}
+        onclick={onnavigate}
+      >
+        <Trash2Icon class="text-muted-foreground size-4" aria-hidden="true" />
+        <span class="px-2 py-1.5">Trash</span>
+      </a>
+    </li>
   </ul>
-
-  <a
-    class={[link, "mt-auto"]}
-    href={resolve("/trash")}
-    aria-current={current(resolve("/trash"))}
-    onclick={onnavigate}
-  >
-    <Trash2Icon class="text-muted-foreground size-4" aria-hidden="true" />
-    Trash
-  </a>
 </nav>
 
 <SpaceDialog bind:open={addingSpace} oncreated={onnavigate} />

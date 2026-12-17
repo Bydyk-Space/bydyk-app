@@ -59,8 +59,14 @@ pub struct Day {
     rename_all_fields = "camelCase"
 )]
 pub enum Entry {
-    /// A task due that day.
-    Task { task: Task },
+    /// A task on the day it is due, or on today while it is being worked on.
+    Task {
+        task: Task,
+        /// The task is here because today is in its working window (from
+        /// its start date up to its deadline) or because it is overdue; the
+        /// day it is due is another one.
+        working: bool,
+    },
     /// An event on one of the days it covers.
     Event {
         event: Event,
@@ -105,13 +111,28 @@ struct Place {
 const UNTIMED_EVENTS: u8 = 0;
 const TIMED: u8 = 1;
 const UNTIMED_TASKS: u8 = 2;
+/// Tasks being worked on, after everything that belongs to the day itself.
+const WORKING_TASKS: u8 = 3;
+
+/// What decides which tasks and events a calendar shows.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown<'a> {
+    /// The spaces whose tasks and events are left out.
+    pub hidden_spaces: &'a [String],
+    /// How many days before its deadline work on a task starts when the
+    /// task has no start date of its own.
+    pub lead_days: u32,
+}
 
 /// The days `from..=to` (`YYYY-MM-DD`) with the tasks due on them, open or
 /// completed, and the events that cover them, from the spaces that are
-/// switched on. Tasks before their start date are left out.
+/// switched on. Today also carries the open tasks being worked on: those
+/// whose start date has come (`lead_days` before the deadline when they have
+/// none of their own) and those that are overdue; and the tasks due on
+/// another day that were completed today.
 pub fn calendar(
     conn: &Connection,
-    hidden_spaces: &[String],
+    shown: &Shown<'_>,
     from: &str,
     to: &str,
     now: &Now,
@@ -129,17 +150,17 @@ pub fn calendar(
         )));
     }
     let mut tasks = tasks::dated(conn, true, now)?;
-    tasks.retain(|seen| !hidden_spaces.contains(&seen.task.space_id) && !seen.task.deferred);
+    tasks.retain(|seen| !shown.hidden_spaces.contains(&seen.task.space_id));
     Ok(Calendar {
         today: now.today().to_string(),
-        days: days(conn, hidden_spaces, &tasks, from, to, now)?,
+        days: days(conn, shown, &tasks, from, to, now)?,
     })
 }
 
 /// Builds the days `from..=to` out of `tasks` and the events that cover them.
 fn days(
     conn: &Connection,
-    hidden_spaces: &[String],
+    shown: &Shown<'_>,
     tasks: &[tasks::Seen],
     from: Date,
     to: Date,
@@ -150,6 +171,7 @@ fn days(
         .map(|offset| (dates::add_days(from, offset), Vec::new()))
         .collect();
 
+    let today = now.today();
     for seen in tasks {
         let Some((date, _)) = seen.local else {
             continue;
@@ -159,6 +181,26 @@ fn days(
                 task_place(seen),
                 Entry::Task {
                     task: seen.task.clone(),
+                    working: false,
+                },
+            ));
+        }
+        if date != today
+            && carried(seen, date, today, shown.lead_days)
+            && let Some((_, entries)) = days.iter_mut().find(|(day, _)| *day == today)
+        {
+            entries.push((
+                Place {
+                    group: WORKING_TASKS,
+                    time: None,
+                    // Nearest deadline first; overdue ones before those.
+                    rank: i64::from(dates::days_between(today, date)),
+                    position: seen.position,
+                    tie: seen.task.id.clone(),
+                },
+                Entry::Task {
+                    task: seen.task.clone(),
+                    working: true,
                 },
             ));
         }
@@ -166,7 +208,7 @@ fn days(
 
     for seen in events::between(conn, from, to, now)?
         .into_iter()
-        .filter(|seen| !hidden_spaces.contains(&seen.event.space_id))
+        .filter(|seen| !shown.hidden_spaces.contains(&seen.event.space_id))
     {
         let event = seen.event;
         spread(&mut days, &seen.place, &event.title, &event.id, |on| {
@@ -182,7 +224,7 @@ fn days(
 
     for seen in feeds::between(conn, from, to, now)?
         .into_iter()
-        .filter(|seen| !hidden_spaces.contains(&seen.event.space_id))
+        .filter(|seen| !shown.hidden_spaces.contains(&seen.event.space_id))
     {
         let event = seen.event;
         spread(&mut days, &seen.place, &event.title, &event.id, |on| {
@@ -206,6 +248,27 @@ fn days(
             }
         })
         .collect())
+}
+
+/// Whether a task due on another day also sits on today: an open one from
+/// the day work on it starts until it is done, however far past its deadline
+/// that gets; one done today for the rest of the day.
+fn carried(seen: &tasks::Seen, due: Date, today: Date, lead_days: u32) -> bool {
+    if seen.task.completed {
+        seen.completed_on == Some(today)
+    } else {
+        due < today || work_starts(seen, due, lead_days) <= today
+    }
+}
+
+/// The day work on a task starts: its own start date, or `lead_days` before
+/// the day it is due.
+fn work_starts(seen: &tasks::Seen, due: Date, lead_days: u32) -> Date {
+    seen.task
+        .start_date
+        .as_deref()
+        .and_then(|date| dates::parse_date(date).ok())
+        .unwrap_or_else(|| dates::add_days(due, -i32::try_from(lead_days).unwrap_or(0)))
 }
 
 fn task_place(seen: &tasks::Seen) -> Place {

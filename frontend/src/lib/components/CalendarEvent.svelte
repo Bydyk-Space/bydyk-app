@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { deleteEvent } from "#lib/actions.ts";
   import { app } from "#lib/app.svelte.ts";
+  import { openMenu } from "#lib/menu.svelte.ts";
   import { clock } from "#lib/clock.ts";
   import SpaceMark from "./SpaceMark.svelte";
   import {
@@ -50,6 +52,17 @@
     return parts.join(" · ");
   });
 
+  function edit() {
+    app.eventEditor = { mode: "edit", event };
+  }
+
+  function showMenu(pointer: MouseEvent) {
+    openMenu(pointer, [
+      { label: "Edit…", run: edit },
+      { label: "Delete", run: () => void deleteEvent(event), destructive: true, separated: true },
+    ]);
+  }
+
   let colours = $derived(
     conference ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground",
   );
@@ -68,18 +81,21 @@
       ]}
       type="button"
       title={eventSummary(event)}
-      onclick={() => (app.eventEditor = { mode: "edit", event })}
+      onclick={edit}
+      oncontextmenu={showMenu}
     >
       <span class="flex items-center gap-1.5 text-xs tabular-nums">
         <SpaceMark spaceId={event.spaceId} />
-        <span class="truncate opacity-75">{when}</span>
+        <span class={["truncate opacity-75", event.past && "line-through"]}>{when}</span>
       </span>
       <span class="block leading-5 font-medium wrap-anywhere">
         <span class="sr-only">{event.past ? "Past event" : "Event"}:</span>
         <span class={[event.past && "line-through"]}>{event.title}</span>
       </span>
       {#if detail}
-        <span class="block truncate text-xs opacity-75">{detail}</span>
+        <span class={["block truncate text-xs opacity-75", event.past && "line-through"]}>
+          {detail}
+        </span>
       {/if}
     </button>
   {:else}
@@ -93,11 +109,14 @@
       ]}
       type="button"
       title={eventSummary(event)}
-      onclick={() => (app.eventEditor = { mode: "edit", event })}
+      onclick={edit}
+      oncontextmenu={showMenu}
     >
       <SpaceMark spaceId={event.spaceId} class="self-center" />
       {#if entry.starts}
-        <span class="hidden font-normal tabular-nums md:inline">{clock(entry.starts)}</span>
+        <span class={["hidden font-normal tabular-nums md:inline", event.past && "line-through"]}>
+          {clock(entry.starts)}
+        </span>
       {/if}
       <span class="sr-only">{event.past ? "Past event" : "Event"}:</span>
       <span class={["truncate", event.past && "line-through"]}>{event.title}</span>

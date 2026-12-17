@@ -1,10 +1,11 @@
 <script lang="ts">
   import { app, keepOpenForToast } from "#lib/app.svelte.ts";
-  import type { Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
+  import type { TextSize, Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
   import { systemZone } from "#lib/dates.ts";
   import Segments from "./Segments.svelte";
   import { Button } from "./ui/button/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
+  import * as NativeSelect from "./ui/native-select/index.ts";
   import ZoneField from "./ZoneField.svelte";
 
   // App settings. Open it by setting `open`.
@@ -27,6 +28,12 @@
     { value: "twelveHour", label: "am / pm" },
   ];
 
+  const textSizes: { value: TextSize; label: string }[] = [
+    { value: "small", label: "Small" },
+    { value: "medium", label: "Medium" },
+    { value: "large", label: "Large" },
+  ];
+
   let zone = $derived(app.settings.defaultZone ?? "");
 
   /** Saves the default zone; "" clears it. */
@@ -40,6 +47,19 @@
 
   function chooseWeekStart(weekStart: WeekStart) {
     app.setWeekStart(weekStart).catch((error) => app.fail(error));
+  }
+
+  // The choices offered, plus whatever is set if it is none of them.
+  let leads = $derived(
+    [...new Set([0, 1, 2, 3, 5, 7, 10, 14, 21, 30, app.settings.leadDays])].sort((a, b) => a - b),
+  );
+
+  function chooseLeadDays(days: number) {
+    app.setLeadDays(days).catch((error) => app.fail(error));
+  }
+
+  function chooseTextSize(textSize: TextSize) {
+    app.setTextSize(textSize).catch((error) => app.fail(error));
   }
 
   function chooseTimeFormat(timeFormat: TimeFormat) {
@@ -57,6 +77,17 @@
       <span class="field-label">Theme</span>
       <Segments value={app.settings.theme} options={themes} label="Theme" onchange={chooseTheme} />
       <p class="hint">Auto follows your system's light or dark setting.</p>
+    </div>
+
+    <div class="field">
+      <span class="field-label">Text size</span>
+      <Segments
+        value={app.settings.textSize}
+        options={textSizes}
+        label="Text size"
+        onchange={chooseTextSize}
+      />
+      <p class="hint">Everything in the window grows or shrinks with the text.</p>
     </div>
 
     <div class="field">
@@ -83,6 +114,27 @@
         {app.settings.timeFormat === "twelveHour" ? "3:30 pm" : "15:30"}.
       </p>
     </div>
+
+    <label class="field">
+      <span class="field-label">Start working on tasks</span>
+      <NativeSelect.Root
+        class="w-full"
+        value={String(app.settings.leadDays)}
+        onchange={(event) => chooseLeadDays(Number(event.currentTarget.value))}
+      >
+        {#each leads as days (days)}
+          <NativeSelect.Option value={String(days)}>
+            {days === 0
+              ? "On the due day"
+              : `${days} ${days === 1 ? "day" : "days"} before they are due`}
+          </NativeSelect.Option>
+        {/each}
+      </NativeSelect.Root>
+      <span class="hint">
+        From then until it is done, a task shows on today in the calendar. A task's own start date
+        wins over this.
+      </span>
+    </label>
 
     <div class="grid gap-1.5">
       <ZoneField

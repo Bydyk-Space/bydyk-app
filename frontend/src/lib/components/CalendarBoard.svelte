@@ -106,31 +106,12 @@
   <title>{space ? `${space.name} · ${title}` : title} · Daybook</title>
 </svelte:head>
 
-<div class="page max-w-none!">
+<!-- Nothing here is text to select: a right click opens a menu and must not
+     pick the word under the pointer, as WebKit otherwise does. -->
+<div class="page max-w-none! select-none">
   <div class="page-header">
-    {#if space}
-      <h1 class="flex items-center gap-2.5">
-        <SpaceMark spaceId={space.id} class="size-3" />
-        {space.name}
-      </h1>
-      <span class="text-muted-foreground">{title}</span>
-    {:else}
-      <h1>{title}</h1>
-    {/if}
-    <AddMenu date={today} spaceId={space?.id} />
-    {#if space}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`Edit ${space.name}`}
-        title="Space settings"
-        onclick={() => (app.spaceSettings = space.id)}
-      >
-        <PencilIcon />
-      </Button>
-    {/if}
-    <span class="flex-1"></span>
-
+    <!-- Moving about first, then what is on screen: the space, if one is
+         picked, and the week or month. -->
     <Segments
       class="w-36"
       value={shown.view}
@@ -138,32 +119,6 @@
       label="Calendar view"
       onchange={(view) => (shown.view = view)}
     />
-
-    <Popover.Root bind:open={picking}>
-      <Popover.Trigger>
-        {#snippet child({ props })}
-          <Button
-            {...props}
-            variant="outline"
-            size="icon-sm"
-            aria-label="Go to date"
-            title="Go to date"
-          >
-            <CalendarDaysIcon />
-          </Button>
-        {/snippet}
-      </Popover.Trigger>
-      <Popover.Content class="w-auto p-0" align="end">
-        <Calendar
-          type="single"
-          value={parseDate(shown.date)}
-          onValueChange={goTo}
-          preventDeselect
-          weekStartsOn={weekStart}
-          locale={navigator.language}
-        />
-      </Popover.Content>
-    </Popover.Root>
 
     <span class="flex items-center gap-1">
       <Button
@@ -175,7 +130,36 @@
       >
         <ChevronLeftIcon />
       </Button>
-      <Button variant="outline" size="sm" onclick={() => (shown.date = today)}>Today</Button>
+      <!-- A click picks a date; a double click goes back to today. -->
+      <Popover.Root bind:open={picking}>
+        <Popover.Trigger>
+          {#snippet child({ props })}
+            <Button
+              {...props}
+              variant="outline"
+              size="icon-sm"
+              aria-label="Go to date"
+              title="Go to date · double-click for today"
+              ondblclick={() => {
+                picking = false;
+                shown.date = today;
+              }}
+            >
+              <CalendarDaysIcon />
+            </Button>
+          {/snippet}
+        </Popover.Trigger>
+        <Popover.Content class="w-auto p-0" align="start">
+          <Calendar
+            type="single"
+            value={parseDate(shown.date)}
+            onValueChange={goTo}
+            preventDeselect
+            weekStartsOn={weekStart}
+            locale={navigator.language}
+          />
+        </Popover.Content>
+      </Popover.Root>
       <Button
         variant="ghost"
         size="icon-sm"
@@ -186,6 +170,28 @@
         <ChevronRightIcon />
       </Button>
     </span>
+    <span class="flex-1"></span>
+
+    {#if space}
+      <h1 class="flex items-center gap-2.5">
+        <SpaceMark spaceId={space.id} class="size-3" />
+        {space.name}
+      </h1>
+      <span class="text-muted-foreground">{title}</span>
+    {:else}
+      <h1>{title}</h1>
+    {/if}
+    {#if space}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`Edit ${space.name}`}
+        title="Space settings"
+        onclick={() => (app.spaceSettings = space.id)}
+      >
+        <PencilIcon />
+      </Button>
+    {/if}
   </div>
 
   {#if days && shown.view === "week"}
@@ -196,7 +202,7 @@
       {#each days.days as day (day.date)}
         <section
           class={[
-            "flex min-w-0 flex-col border-b last:border-b-0 md:border-r md:border-b-0 md:last:border-r-0",
+            "group/day flex min-w-0 flex-col border-b last:border-b-0 md:border-r md:border-b-0 md:last:border-r-0",
             dropDay === day.date && "bg-muted ring-ring ring-2 ring-inset",
           ]}
           aria-label={longDate(day.date)}
@@ -215,10 +221,13 @@
               {dayOfMonth(day.date)}
             </span>
             <span class="flex-1"></span>
+            <!-- Out of the way until the day is pointed at or reached by
+                 keyboard; always there where there is no pointer to hover with. -->
             <AddMenu
               date={day.date}
               spaceId={space?.id}
               size="icon-xs"
+              class="opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100"
               label={`Add task or event on ${longDate(day.date)}`}
             />
           </h2>
@@ -229,7 +238,7 @@
               {:else if entry.kind === "external"}
                 <CalendarExternal {entry} variant="card" />
               {:else}
-                <CalendarTask task={entry.task} variant="card" />
+                <CalendarTask task={entry.task} working={entry.working} {today} variant="card" />
               {/if}
             {/each}
           </ul>
@@ -278,12 +287,11 @@
               >
                 {dayOfMonth(day.date)}
               </span>
-              <!-- Out of the way until the day is pointed at or reached by keyboard. -->
               <AddMenu
                 date={day.date}
                 spaceId={space?.id}
                 size="icon-xs"
-                class="opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
+                class="opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100"
                 label={`Add task or event on ${longDate(day.date)}`}
               />
             </h2>
@@ -294,7 +302,13 @@
                 {:else if entry.kind === "external"}
                   <CalendarExternal {entry} variant="chip" faded={outside} />
                 {:else}
-                  <CalendarTask task={entry.task} variant="chip" faded={outside} />
+                  <CalendarTask
+                    task={entry.task}
+                    working={entry.working}
+                    {today}
+                    variant="chip"
+                    faded={outside}
+                  />
                 {/if}
               {/each}
             </ul>

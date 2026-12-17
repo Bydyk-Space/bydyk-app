@@ -7,7 +7,7 @@ use std::sync::Arc;
 use engine::ids::INBOX_SPACE_ID;
 use engine::keyfile::KdfParams;
 use engine::keystore::{KeyStore, MemoryKeyStore};
-use engine::settings::{Theme, TimeFormat, WeekStart};
+use engine::settings::{TextSize, Theme, TimeFormat, WeekStart};
 use engine::{Error, Status, Unlock, Vault, db};
 use serde_json::json;
 
@@ -280,6 +280,26 @@ fn the_default_time_zone_is_checked_saved_and_can_be_cleared() {
     assert_eq!(
         vault.set_default_zone(None).expect("clear").default_zone,
         None
+    );
+}
+
+#[test]
+fn text_is_medium_sized_until_changed() {
+    let machine = Machine::with_keychain();
+    let mut vault = machine.launch();
+    vault.create(None).expect("create");
+    assert_eq!(
+        vault.settings().expect("settings").text_size,
+        TextSize::Medium
+    );
+
+    let saved = vault.set_text_size(TextSize::Large).expect("set");
+    assert_eq!(saved.text_size, TextSize::Large);
+    drop(vault);
+
+    assert_eq!(
+        machine.launch().settings().expect("settings").text_size,
+        TextSize::Large
     );
 }
 

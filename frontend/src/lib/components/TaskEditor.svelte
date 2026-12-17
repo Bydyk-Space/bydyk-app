@@ -167,9 +167,15 @@
       </div>
 
       <div class="group-box">
-        <span class="field-label">Hide until</span>
-        <DateField bind:value={startDate} label="Hide until" emptyLabel="Add start date" />
-        <p class="hint">Optional. The task stays out of the calendar before this day.</p>
+        <span class="field-label">Start working</span>
+        <DateField bind:value={startDate} label="Start working" emptyLabel="Add start date" />
+        <p class="hint">
+          From this day until it is done, the task shows on today in the calendar as well as on its
+          due day. Left empty, that is
+          {app.settings.leadDays === 0
+            ? "the due day itself"
+            : `${app.settings.leadDays} ${app.settings.leadDays === 1 ? "day" : "days"} before it is due`}.
+        </p>
       </div>
 
       {#if events.length > 0}

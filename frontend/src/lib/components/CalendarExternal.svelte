@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "#lib/app.svelte.ts";
+  import { openMenu } from "#lib/menu.svelte.ts";
   import { clock } from "#lib/clock.ts";
   import { entryTime, type ExternalEntry } from "#lib/events.ts";
   import SpaceMark from "./SpaceMark.svelte";
@@ -33,6 +34,14 @@
   // Which calendar it comes from is in its details; here its space's color says enough.
   let detail = $derived(event.location);
   // An event that is over needs nothing more: it is crossed out.
+  // Read-only, so its menu only leads to its details and its calendar.
+  function showMenu(pointer: MouseEvent) {
+    openMenu(pointer, [
+      { label: "Details", run: () => (app.externalEvent = event) },
+      { label: "Manage calendar…", run: () => (app.spaceSettings = event.spaceId) },
+    ]);
+  }
+
   let tooltip = $derived(`${event.title}${event.past ? " · over" : ""}`);
 </script>
 
@@ -48,10 +57,11 @@
       type="button"
       title={tooltip}
       onclick={() => (app.externalEvent = event)}
+      oncontextmenu={showMenu}
     >
       <span class="flex items-center gap-1.5 text-xs tabular-nums">
         <SpaceMark spaceId={event.spaceId} />
-        <span class="text-muted-foreground truncate">{when}</span>
+        <span class={["text-muted-foreground truncate", event.past && "line-through"]}>{when}</span>
       </span>
       <span class="block leading-5 font-medium wrap-anywhere">
         <span class="sr-only">
@@ -60,7 +70,11 @@
         <span class={[event.past && "line-through"]}>{event.title}</span>
       </span>
       {#if detail}
-        <span class="text-muted-foreground block truncate text-xs">{detail}</span>
+        <span
+          class={["text-muted-foreground block truncate text-xs", event.past && "line-through"]}
+        >
+          {detail}
+        </span>
       {/if}
     </button>
   {:else}
@@ -74,10 +88,16 @@
       type="button"
       title={tooltip}
       onclick={() => (app.externalEvent = event)}
+      oncontextmenu={showMenu}
     >
       <SpaceMark spaceId={event.spaceId} class="self-center" />
       {#if entry.starts}
-        <span class="text-muted-foreground hidden font-normal tabular-nums md:inline">
+        <span
+          class={[
+            "text-muted-foreground hidden font-normal tabular-nums md:inline",
+            event.past && "line-through",
+          ]}
+        >
           {clock(entry.starts)}
         </span>
       {/if}

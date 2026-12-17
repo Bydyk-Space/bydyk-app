@@ -37,7 +37,7 @@ Daybook has three kinds of things the user creates: spaces, tasks and events. Th
 - The hierarchy is one level: Space > Task. Spaces do not nest and there are no projects inside spaces.
 - A built-in default space (Inbox) receives tasks created without choosing a space.
 - Events and external calendar feeds also belong to a space.
-- Each space has a color, one of twelve muted tones, picked when the space is created or edited. A new space starts in the first color no other space has, and a color another space has cannot be picked until all twelve are in use. The color marks the space in the sidebar and its items in the calendar: a dot on events and feed events, the ring of the checkbox on tasks. Feed events no longer show their calendar's name in the calendar; it is in the event's details.
+- Each space has a color, one of twelve muted tones, picked when the space is created or edited. A new space starts in the first color no other space has, and a color another space has cannot be picked until all twelve are in use. The color marks the space in the sidebar and its items in the calendar: a filled dot on events and feed events; on tasks a dot of the same size, hollow while the task is open and filled once it is done, which also ticks the task off in the week view. Feed events no longer show their calendar's name in the calendar; it is in the event's details.
 
 ### Tasks
 
@@ -117,16 +117,18 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
   - Month: a grid of whole weeks with one short line per item.
 - Getting around: previous and next (a week or a month at a time), Today, and a date picker that jumps to the week or month containing any chosen day. Going to a space and back returns to the same week or month.
 - The week starts on Monday unless changed in Settings to Sunday or Saturday; the setting is kept per device.
+- Text size is Small, Medium or Large, set in Settings and kept per device. Medium is the default; everything in the window scales with it.
 - Times are written in 24-hour form (15:30) unless changed in Settings to am and pm (3:30 pm); the setting is kept per device and applies everywhere a time is shown or picked.
 - It mixes tasks (on their due date), Daybook events (on every day they cover), external events, conference dates and CFP deadlines.
-- The sidebar lists the spaces, Trash and Settings. The calendar has no entry of its own: it is what opens, and the app's name at the top of the sidebar leads back to it.
+- The sidebar lists the spaces and Trash. Adding a space and Settings are icons beside the "Spaces" heading, shown while that row is pointed at or reached by keyboard. The calendar with every space in it has no entry of its own: it is what opens. Clicking a space narrows the calendar to that space, and clicking it again shows every space; Trash opens and closes the same way.
 - Space toggles in the sidebar filter it. Switching a space off removes that space's tasks, events and feeds; switching it on adds them back.
 - Only tasks with a due date appear here. A task without one is found in its space.
-- Tasks with a start date in the future are hidden until that date. Completed tasks stay on their day, struck through.
+- A task has a deadline (its due date) and a day work on it starts: its own start date, or a set number of days before the deadline when it has none (7 by default, changed in Settings; kept per device). A task always shows on its deadline day. From the day work starts until it is done, it also shows on today, after the day's own items, worded with its deadline ("Due: Fri, Dec 18"); nearest deadline first. In the week view the time or deadline sits above the title. Completed tasks stay on their deadline day, struck through; one completed today that is due on another day also stays on today, struck through, until the day ends.
 - Within a day: first events with no start time that day (all-day events, and later days of an event that began earlier), by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by space (Inbox first, then spaces in their order), each group in manual order.
 - An event that spans several days is shown on each day it covers, as one bar across the days, marked "day 2 of 3" in the week layout. Its start time shows on its first day and its end time on its last.
-- An overdue task stays on the day it was due, marked red; there is no separate overdue section, so tasks overdue from earlier weeks are seen by going back or in their space. Events are never overdue; one that has ended is dimmed.
-- Every day has an add button for a new task or event on that day; clicking an item opens it.
+- An overdue task stays on the day it was due, marked red, and is carried on today like a task being worked on, worded "Overdue: 3 days", ahead of the others. There is no separate overdue section. Events are never overdue; one that has ended is dimmed and crossed out.
+- Every day has an add button for a new task or event on that day, shown while the day is pointed at or reached by keyboard; clicking an item opens it.
+- A right click on a task or an event opens Daybook's own menu in place of the webview's. On a task: mark as done or not done, edit, delete. On an event: edit, delete. On a feed event: details, manage its calendar. Nothing else has a right-click menu, except text fields, which keep the system's menu for cut, copy and paste.
 - Dragging a task onto another day changes its date and keeps its time. Reordering is done in the space view. Dragging never changes a task's space.
 - A day view and an hour grid are not in the first release.
 
@@ -134,7 +136,7 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
 
 - Clicking a space in the menu shows that space's own calendar: the same week and month views with only its tasks, events and linked calendars, whether or not the space is switched on in the shared calendar. New tasks and events added there start in that space.
 - Under the calendar, a "No date" list holds the space's open tasks that have no due date, in their manual order; they have no day to sit on. The list is absent when there are none.
-- Renaming, recoloring, reordering and deleting a space, and managing its calendars, are done in its settings dialog.
+- Renaming, recoloring, reordering and deleting a space, and managing its calendars, are done in its settings dialog. Spaces can also be put in order by dragging them in the menu; the Inbox stays first.
 
 ## Reminders and background behaviour
 

@@ -102,7 +102,13 @@ fn day(vault: &Vault, date: &str) -> Vec<String> {
         .entries
         .iter()
         .map(|entry| match entry {
-            Entry::Task { task } => task.title.clone(),
+            Entry::Task { task, working } => {
+                if *working {
+                    format!("{} (working)", task.title)
+                } else {
+                    task.title.clone()
+                }
+            }
             Entry::Event { event, .. } => event.title.clone(),
             Entry::External {
                 event,
@@ -512,7 +518,7 @@ fn a_space_has_a_calendar_of_its_own_even_when_switched_off() {
             .into_iter()
             .flat_map(|day| day.entries)
             .map(|entry| match entry {
-                Entry::Task { task } => task.title,
+                Entry::Task { task, .. } => task.title,
                 Entry::Event { event, .. } => event.title,
                 Entry::External { event, .. } => event.title,
             })

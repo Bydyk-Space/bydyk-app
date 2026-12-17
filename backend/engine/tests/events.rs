@@ -106,7 +106,13 @@ fn lines(days: &[Day], date: &str) -> Vec<String> {
         .entries
         .iter()
         .map(|entry| match entry {
-            Entry::Task { task } => task.title.clone(),
+            Entry::Task { task, working } => {
+                if *working {
+                    format!("{} (working)", task.title)
+                } else {
+                    task.title.clone()
+                }
+            }
             Entry::Event {
                 event,
                 day,
@@ -398,7 +404,7 @@ fn switching_a_space_off_removes_its_events_from_the_list_and_calendar() {
 }
 
 #[test]
-fn the_calendar_covers_the_days_asked_for_with_completed_tasks_but_not_deferred_ones() {
+fn the_calendar_covers_the_days_asked_for_with_completed_tasks() {
     let (_dir, mut vault) = vault();
     add_event(&mut vault, "Trip", None, when("2026-11-29", "2026-12-02"));
     add_task(&mut vault, "open", Some("2026-12-03"), None);
@@ -429,10 +435,13 @@ fn the_calendar_covers_the_days_asked_for_with_completed_tasks_but_not_deferred_
     assert_eq!(lines(&calendar.days, "2026-11-30"), ["Trip (2/4)"]);
     assert_eq!(lines(&calendar.days, "2026-12-02"), ["Trip (4/4)"]);
     assert_eq!(lines(&calendar.days, "2026-12-03"), ["open", "done"]);
+    // A task is always on its deadline day; before its start date that is
+    // the only place. The open task from 3 December is overdue, so it is
+    // also carried on today; so is the one completed today, for the day.
+    assert_eq!(lines(&calendar.days, "2026-12-30"), ["deferred"]);
     assert_eq!(
-        lines(&calendar.days, "2026-12-30"),
-        NOTHING,
-        "hidden until its start date"
+        lines(&calendar.days, "2026-12-14"),
+        ["open (working)", "done (working)"]
     );
 
     vault.set_now(Some(at("2026-12-25T09:00:00+02:00[Europe/Kyiv]")));
@@ -440,6 +449,10 @@ fn the_calendar_covers_the_days_asked_for_with_completed_tasks_but_not_deferred_
         .calendar("2026-11-30", "2027-01-10")
         .expect("calendar");
     assert_eq!(lines(&calendar.days, "2026-12-30"), ["deferred"]);
+    assert_eq!(
+        lines(&calendar.days, "2026-12-25"),
+        ["open (working)", "deferred (working)"]
+    );
 }
 
 #[test]
