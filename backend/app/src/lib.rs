@@ -5,6 +5,7 @@ mod commands;
 mod error;
 mod feeds;
 mod keychain;
+mod reminders;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -12,7 +13,11 @@ use std::sync::Mutex;
 use engine::Vault;
 use engine::keystore::KeyStore;
 use specta_typescript::Typescript;
-use tauri::Manager;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
@@ -48,6 +53,7 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::update_task,
             commands::set_task_completed,
             commands::reschedule_task,
+            commands::replan_task,
             commands::move_task,
             commands::delete_task,
             commands::restore_task,
@@ -71,6 +77,13 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::set_time_format,
             commands::set_text_size,
             commands::set_lead_days,
+            commands::set_reminder_time,
+            commands::set_reminder_preset,
+            commands::set_keep_running,
+            commands::start_at_login,
+            commands::set_start_at_login,
+            commands::missed_reminders,
+            commands::dismiss_missed_reminders,
             commands::set_default_zone,
         ])
         // Commands resolve to `{ status: "ok", data } | { status: "error", error }`
@@ -118,7 +131,24 @@ pub fn run() {
         .plugin(logging())
         .plugin(tauri_plugin_dialog::init())
         .plugin(window_state())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![STARTED_AT_LOGIN]),
+        ))
         .invoke_handler(bridge.invoke_handler())
+        // Closing the window leaves Daybook running, so reminders keep
+        // coming, unless the user turned that off or there is no open vault.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.state::<AppState>().vault().keeps_running()
+            {
+                api.prevent_close();
+                if let Err(e) = window.hide() {
+                    log::warn!("could not hide the window: {e}");
+                }
+            }
+        })
         .setup(move |app| {
             bridge.mount_events(app)?;
 
@@ -152,10 +182,104 @@ pub fn run() {
                 startup_error,
             });
             feeds::keep_fresh(app.handle().clone());
+            reminders::keep_watch(app.handle().clone());
+
+            if let Err(e) = tray(app.handle()) {
+                log::warn!("no tray icon: {e}");
+            }
+            // The window is created hidden. Started by the system at login,
+            // Daybook stays in the background if it may; otherwise it shows.
+            let in_background = std::env::args().any(|arg| arg == STARTED_AT_LOGIN)
+                && app.state::<AppState>().vault().keeps_running();
+            if !in_background {
+                show_window(app.handle());
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Daybook");
+        .build(tauri::generate_context!())
+        .expect("error while running Daybook")
+        .run(|app, event| {
+            // macOS: a click on the Dock icon while the window is hidden.
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                show_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let (_, _): (&AppHandle, RunEvent) = (app, event);
+        });
+}
+
+/// The argument the system passes when it starts Daybook at login.
+const STARTED_AT_LOGIN: &str = "--started-at-login";
+const WINDOW: &str = "main";
+const TRAY_OPEN: &str = "open";
+const TRAY_QUIT: &str = "quit";
+
+/// Shows the window and brings it to the front.
+fn show_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        log::warn!("there is no window to show");
+        return;
+    };
+    let shown = window
+        .show()
+        .and_then(|()| window.unminimize())
+        .and_then(|()| window.set_focus());
+    if let Err(e) = shown {
+        log::warn!("could not show the window: {e}");
+    }
+}
+
+/// The gray of the tray icon where the system does not color it itself.
+const TRAY_TONE: u8 = 0x40;
+
+/// The app's icon as a one-tone silhouette, for the tray or menu bar, where
+/// a colored icon stands out among the system's own. Only its shape is kept:
+/// every pixel takes `tone` and keeps its transparency.
+fn silhouette(icon: &Image<'_>, tone: u8) -> Image<'static> {
+    let (pixels, _) = icon.rgba().as_chunks::<4>();
+    let toned = pixels
+        .iter()
+        .flat_map(|&[.., alpha]| [tone, tone, tone, alpha])
+        .collect();
+    Image::new_owned(toned, icon.width(), icon.height())
+}
+
+/// The icon in the tray or menu bar: the way back to a closed window, and
+/// the way to really quit. Its menu opens on any click on macOS, as menus
+/// there do; elsewhere a left click opens the window.
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, TRAY_OPEN, "Open Daybook", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit Daybook", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+
+    let mut tray = TrayIconBuilder::with_id(WINDOW)
+        .tooltip("Daybook")
+        .menu(&menu)
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            TRAY_OPEN => show_window(app),
+            TRAY_QUIT => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if cfg!(not(target_os = "macos"))
+                && let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+            {
+                show_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        // macOS takes the shape as a template and colors it to suit the menu
+        // bar, dark or light, like the system's own icons.
+        tray = tray.icon_templated(silhouette(icon, TRAY_TONE));
+    }
+    tray.build(app)?;
+    Ok(())
 }
 
 /// Debug builds keep their data apart, so developing never touches real data.
@@ -231,6 +355,17 @@ mod tests {
 
     /// Regenerates `src/lib/bindings.ts`. CI runs this and then fails if the
     /// file in the repository differs, so the bindings cannot go stale.
+    #[test]
+    fn the_tray_icon_is_one_tone_and_keeps_its_shape() {
+        let colored = Image::new_owned(vec![255, 0, 0, 255, 10, 200, 90, 40, 9, 9, 9, 0], 3, 1);
+        let toned = silhouette(&colored, 64);
+        assert_eq!(
+            toned.rgba(),
+            [64, 64, 64, 255, 64, 64, 64, 40, 64, 64, 64, 0]
+        );
+        assert_eq!((toned.width(), toned.height()), (3, 1));
+    }
+
     #[test]
     fn export_bindings_to_the_frontend() {
         let changed = export_bindings(&bindings_path()).expect("export");

@@ -79,6 +79,7 @@ fn subscribe(vault: &mut Vault, name: Option<&str>, space: Option<&str>) -> Feed
             name: name.map(Into::into),
             space_id: space.map(Into::into),
             email: None,
+            reminder: None,
         })
         .expect("create feed")
 }
@@ -102,9 +103,16 @@ fn day(vault: &Vault, date: &str) -> Vec<String> {
         .entries
         .iter()
         .map(|entry| match entry {
-            Entry::Task { task, working } => {
+            Entry::Task {
+                task,
+                planned,
+                working,
+                ..
+            } => {
                 if *working {
                     format!("{} (working)", task.title)
+                } else if *planned {
+                    format!("{} (planned)", task.title)
                 } else {
                     task.title.clone()
                 }
@@ -116,6 +124,7 @@ fn day(vault: &Vault, date: &str) -> Vec<String> {
                 days,
                 starts,
                 ends,
+                ..
             } => {
                 let mut parts = vec![format!("[{}] {}", event.feed_name, event.title)];
                 if *days > 1 {
@@ -375,6 +384,7 @@ fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
                 space_id: shown.space_id.clone(),
                 url: None,
                 email: String::new(),
+                reminder: None,
             },
         )
         .expect("update");
@@ -388,6 +398,7 @@ fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
                 space_id: work.clone(),
                 url: None,
                 email: String::new(),
+                reminder: None,
             },
         )
         .expect("update");
@@ -409,6 +420,7 @@ fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
                 space_id: work,
                 url: Some("https://other.example.org/team.ics".into()),
                 email: String::new(),
+                reminder: None,
             },
         )
         .expect("update");
@@ -481,6 +493,7 @@ fn the_users_answers_to_invitations_come_with_the_events() {
         space_id: feed.space_id.clone(),
         url: None,
         email: email.into(),
+        reminder: None,
     };
     let boss = vault
         .update_feed(&feed.id, &edit("boss@example.com"))

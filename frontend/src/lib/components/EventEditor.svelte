@@ -2,12 +2,13 @@
   import { untrack } from "svelte";
   import { addEvent, deleteEvent, saveEvent } from "#lib/actions.ts";
   import { app, call, keepOpenForToast, type EventEditorState } from "#lib/app.svelte.ts";
-  import { clockRange } from "#lib/clock.ts";
+  import { clock, clockRange } from "#lib/clock.ts";
   import { commands, type ConferenceStatus, type EventType, type Task } from "#lib/bindings.ts";
   import { addDays, addMinutes, daysBetween, localToday, minutesOf } from "#lib/dates.ts";
   import { conferenceStatuses, eventTypes } from "#lib/events.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import DateField from "./DateField.svelte";
+  import RemindersField from "./RemindersField.svelte";
   import Segments from "./Segments.svelte";
   import TaskRow from "./TaskRow.svelte";
   import TimeField from "./TimeField.svelte";
@@ -36,6 +37,12 @@
   let location = $state("");
   let notes = $state("");
   let conferenceStatus = $state<ConferenceStatus>("attending");
+  /** Minutes before it starts that a reminder is given. */
+  let reminders = $state<number[]>([]);
+  // A conference's CFP deadline: a date, optionally a time pinned to a zone.
+  let cfpDate = $state("");
+  let cfpTime = $state("");
+  let cfpZone = $state("");
 
   let tasks = $state<Task[]>([]);
 
@@ -84,6 +91,10 @@
       location = event.location;
       notes = event.notes;
       conferenceStatus = event.conferenceStatus;
+      reminders = [...event.reminders];
+      cfpDate = event.cfp?.date ?? "";
+      cfpTime = event.cfp?.time ?? "";
+      cfpZone = event.cfp?.zone ?? "";
     } else {
       title = "";
       spaceId = state.spaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
@@ -96,7 +107,22 @@
       location = "";
       notes = "";
       conferenceStatus = "attending";
+      reminders = [];
+      cfpDate = "";
+      cfpTime = "";
+      cfpZone = "";
     }
+  }
+
+  // The deadline's parts depend on each other: a time needs a date, a zone a time.
+  function setCfpDate(value: string) {
+    cfpDate = value;
+    if (value === "") setCfpTime("");
+  }
+
+  function setCfpTime(value: string) {
+    cfpTime = value;
+    if (value === "") cfpZone = "";
   }
 
   // Moving the start moves the end with it, so the event keeps its length.
@@ -167,6 +193,11 @@
       endTime: allDay ? null : endTime,
       zone: !allDay && zone ? zone : null,
     };
+    // Only a conference has a call for proposals.
+    const cfp =
+      eventType === "conference" && cfpDate
+        ? { date: cfpDate, time: cfpTime || null, zone: cfpTime && cfpZone ? cfpZone : null }
+        : null;
     busy = true;
     const saved =
       state.mode === "edit"
@@ -178,6 +209,8 @@
             when,
             eventType,
             conferenceStatus,
+            reminders,
+            cfp,
           })
         : await addEvent({
             title,
@@ -186,6 +219,8 @@
             location: location || null,
             notes: notes || null,
             eventType,
+            reminders,
+            cfp,
           });
     busy = false;
     if (saved) app.eventEditor = null;
@@ -262,6 +297,27 @@
             hand.
           </p>
         </div>
+
+        <div class="group-box">
+          <span class="field-label">CFP deadline</span>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <DateField
+              bind:value={() => cfpDate, setCfpDate}
+              label="CFP deadline date"
+              emptyLabel="Add deadline"
+            />
+            {#if cfpDate}
+              <TimeField bind:value={() => cfpTime, setCfpTime} label="CFP deadline time" />
+            {/if}
+          </div>
+          {#if cfpDate && cfpTime}
+            <ZoneChoice bind:value={cfpZone} pinned={`Closes at ${clock(cfpTime)} in ${cfpZone}`} />
+          {/if}
+          <p class="hint">
+            When the call for proposals closes. A task of this conference can be due at the
+            deadline, and moves with it if the deadline changes.
+          </p>
+        </div>
       {/if}
 
       <div class="group-box">
@@ -285,6 +341,11 @@
         {#if !allDay}
           <ZoneChoice bind:value={zone} pinned={`${clockRange(startTime, endTime)} in ${zone}`} />
         {/if}
+      </div>
+
+      <div class="field">
+        <span class="field-label">Remind me</span>
+        <RemindersField bind:value={reminders} timed={!allDay} />
       </div>
 
       <label class="field">

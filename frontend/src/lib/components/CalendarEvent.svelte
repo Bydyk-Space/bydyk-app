@@ -20,11 +20,17 @@
     entry,
     variant,
     faded = false,
+    standIn = false,
   }: {
     entry: EventEntry;
     variant: "card" | "chip";
     /** Drawn lighter: a day outside the month on screen. */
     faded?: boolean;
+    /**
+     * Not shown and not reachable: it only takes up the room this event
+     * takes on another day, so the days of an event below it line up.
+     */
+    standIn?: boolean;
   } = $props();
 
   let event = $derived(entry.event);
@@ -78,8 +84,11 @@
         continues && "md:-mr-1 md:rounded-r-none",
         continued && "md:-ml-1 md:rounded-l-none",
         (event.past || faded) && "opacity-60",
+        standIn && "invisible max-md:hidden",
       ]}
       type="button"
+      disabled={standIn}
+      aria-hidden={standIn}
       title={eventSummary(event)}
       onclick={edit}
       oncontextmenu={showMenu}
@@ -106,8 +115,11 @@
         continues && "-mr-1 rounded-r-none",
         continued && "-ml-1 rounded-l-none",
         (event.past || faded) && "opacity-60",
+        standIn && "invisible",
       ]}
       type="button"
+      disabled={standIn}
+      aria-hidden={standIn}
       title={eventSummary(event)}
       onclick={edit}
       oncontextmenu={showMenu}

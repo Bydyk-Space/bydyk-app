@@ -50,6 +50,13 @@ confidence-threshold = 0.9
 crate = "sqlcipher-src"
 allow = ["blessing", "WTFPL"]
 
+# ISC is a short permissive licence, equivalent to MIT. It comes in on Linux
+# only, through the tray icon (tauri's tray-icon -> libappindicator ->
+# libloading). Allowed for this one crate, not in general.
+[[licenses.exceptions]]
+crate = "libloading"
+allow = ["ISC"]
+
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"

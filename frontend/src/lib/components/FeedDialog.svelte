@@ -3,6 +3,7 @@
   import { addFeed, saveFeed } from "#lib/actions.ts";
   import { app, keepOpenForToast } from "#lib/app.svelte.ts";
   import type { Feed } from "#lib/bindings.ts";
+  import { reminderLabel } from "#lib/reminders.ts";
   import { Button } from "./ui/button/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
   import { Input } from "./ui/input/index.ts";
@@ -20,6 +21,8 @@
   let name = $state("");
   let spaceId = $state("");
   let email = $state("");
+  /** Minutes before each event that a reminder is given; "" for none. */
+  let reminder = $state("");
   let busy = $state(false);
 
   // Start from the feed's current values each time the dialog opens. The
@@ -32,9 +35,18 @@
         spaceId =
           feed?.spaceId ?? startSpaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
         email = feed?.email ?? "";
+        reminder = feed?.reminder == null ? "" : String(feed.reminder);
       });
     }
   });
+
+  // What a calendar's own app would offer, plus whatever is set already.
+  const reminderChoices = [0, 5, 10, 15, 30, 60];
+  let reminderOptions = $derived(
+    feed?.reminder == null || reminderChoices.includes(feed.reminder)
+      ? reminderChoices
+      : [...reminderChoices, feed.reminder].sort((a, b) => a - b),
+  );
 
   let valid = $derived(feed !== undefined || url.trim() !== "");
 
@@ -42,13 +54,21 @@
     event.preventDefault();
     if (!valid || busy) return;
     busy = true;
+    const minutes = reminder === "" ? null : Number(reminder);
     const saved = feed
-      ? await saveFeed(feed.id, { name, spaceId, url: url.trim() || null, email })
+      ? await saveFeed(feed.id, {
+          name,
+          spaceId,
+          url: url.trim() || null,
+          email,
+          reminder: minutes,
+        })
       : (await addFeed({
           url,
           name: name.trim() || null,
           spaceId,
           email: email.trim() || null,
+          reminder: minutes,
         })) !== null;
     busy = false;
     if (saved) open = false;
@@ -101,6 +121,22 @@
           {/each}
         </NativeSelect.Root>
         <span class="hint">The calendar's events show and hide with this space.</span>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Remind me</span>
+        <NativeSelect.Root class="w-full" bind:value={reminder}>
+          <NativeSelect.Option value="">No reminders</NativeSelect.Option>
+          {#each reminderOptions as minutes (minutes)}
+            <NativeSelect.Option value={String(minutes)}>
+              {reminderLabel(minutes, true)}
+            </NativeSelect.Option>
+          {/each}
+        </NativeSelect.Root>
+        <span class="hint">
+          For every event in this calendar that has a time, except meetings you declined. Reminders
+          the calendar itself carries are not used.
+        </span>
       </label>
 
       <label class="field">

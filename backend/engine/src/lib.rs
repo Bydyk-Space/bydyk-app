@@ -20,6 +20,7 @@ pub mod keystore;
 pub mod migrations;
 mod order;
 pub mod recovery;
+pub mod reminders;
 pub mod settings;
 pub mod spaces;
 pub mod tasks;

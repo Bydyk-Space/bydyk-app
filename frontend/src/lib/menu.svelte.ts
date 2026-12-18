@@ -32,12 +32,15 @@ export function openMenu(event: MouseEvent, items: MenuItem[]) {
   menu.open = { x, y, items };
 }
 
-/** A task's menu, wherever the task is shown: the quick way to change its status. */
-export function openTaskMenu(event: MouseEvent, task: Task) {
+/**
+ * A task's menu, wherever the task is shown: the quick way to change its
+ * status. `day` is the day of a repeating task it is shown on.
+ */
+export function openTaskMenu(event: MouseEvent, task: Task, day: string | null = null) {
   openMenu(event, [
     {
       label: task.completed ? "Mark as not done" : "Mark as done",
-      run: () => void (task.completed ? reopenTask(task) : completeTask(task)),
+      run: () => void (task.completed ? reopenTask(task, day) : completeTask(task, day)),
     },
     { label: "Edit…", run: () => (app.taskEditor = { mode: "edit", task }) },
     { label: "Delete", run: () => void deleteTask(task), destructive: true, separated: true },

@@ -95,6 +95,9 @@ class App {
     timeFormat: "twentyFourHour",
     textSize: "medium",
     leadDays: 7,
+    reminderTime: "09:00",
+    reminderPreset: [10, 1],
+    keepRunning: true,
     defaultZone: null,
   });
   /** Held only while the user has not yet confirmed saving it. */
@@ -165,6 +168,21 @@ class App {
 
   async setTextSize(textSize: TextSize) {
     this.settings = await call(commands.setTextSize(textSize));
+  }
+
+  /** Sets the time of day (`HH:MM`) items without a time are reminded about. */
+  async setReminderTime(time: string) {
+    this.settings = await call(commands.setReminderTime(time));
+  }
+
+  /** Sets the reminders the editors offer to set in one go, as minutes before. */
+  async setReminderPreset(minutes: number[]) {
+    this.settings = await call(commands.setReminderPreset(minutes));
+  }
+
+  /** Sets whether closing the window leaves Daybook running for reminders. */
+  async setKeepRunning(keepRunning: boolean) {
+    this.settings = await call(commands.setKeepRunning(keepRunning));
   }
 
   /** Sets the zone offered for a task's or event's time, or clears it with null. */

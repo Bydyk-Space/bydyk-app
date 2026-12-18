@@ -317,7 +317,11 @@ mod tests {
             space_id: crate::ids::INBOX_SPACE_ID.into(),
             due: None,
             start_date: None,
+            work: None,
+            repeat: None,
             event_id: None,
+            reminders: Vec::new(),
+            due_at_cfp: false,
         };
         db.write(|w| tasks::update(w, &id, &edit));
         db.write(|w| tasks::delete(w, &id, &created));

@@ -109,11 +109,15 @@ Decided 15 December 2026: events do not repeat. Left out of this step: a day vie
 
 ## Step 5: Reminders and background
 
+**Status, 16 December 2026:** built. The engine is covered by tests; the screens were checked in a headless browser against a stand-in backend. Not yet seen for real: a notification arriving, the tray icon, closing to the tray and starting at login.
+
 **Done when:** a reminder fires with the window closed.
 
 - Tray or menu bar presence; close-to-tray; start at login.
 - Reminders on tasks and events; notification scheduling in the core.
 - Missed reminders shown at launch.
+- Added 18 December 2026: a time to work on a task, apart from its deadline, which its reminders count down to; and a group of reminders set in one go (10 minutes and 1 minute before by default).
+- Added 18 December 2026: tasks that repeat every day or on weekdays, ticked off day by day.
 
 ## Step 6: Public release
 

@@ -54,16 +54,17 @@ export function saveTask(id: string, edit: TaskEdit) {
   });
 }
 
-export function completeTask(task: Task) {
+/** `day` (`YYYY-MM-DD`) says which day of a repeating task; without one it is today. */
+export function completeTask(task: Task, day: string | null = null) {
   return change(async () => {
-    await call(commands.setTaskCompleted(task.id, true));
-    app.notify(`Completed ${quoted(task.title)}`, () => reopenTask(task));
+    await call(commands.setTaskCompleted(task.id, true, day));
+    app.notify(`Completed ${quoted(task.title)}`, () => reopenTask(task, day));
   });
 }
 
-export function reopenTask(task: Task) {
+export function reopenTask(task: Task, day: string | null = null) {
   return change(async () => {
-    await call(commands.setTaskCompleted(task.id, false));
+    await call(commands.setTaskCompleted(task.id, false, day));
   });
 }
 
@@ -84,6 +85,13 @@ export function restoreTask(id: string) {
 export function rescheduleTask(id: string, date: string | null) {
   return change(async () => {
     await call(commands.rescheduleTask(id, date));
+  });
+}
+
+/** Moves the time to work on a task to another day (`YYYY-MM-DD`). */
+export function replanTask(id: string, date: string) {
+  return change(async () => {
+    await call(commands.replanTask(id, date));
   });
 }
 

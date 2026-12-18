@@ -1,5 +1,6 @@
 //! Device-local settings. Stored in the encrypted database, never synced.
 
+use jiff::civil::Time;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +15,16 @@ const WEEK_START: &str = "week_start";
 const TIME_FORMAT: &str = "time_format";
 const LEAD_DAYS: &str = "lead_days";
 const TEXT_SIZE: &str = "text_size";
+const REMINDER_TIME: &str = "reminder_time";
+const KEEP_RUNNING: &str = "keep_running";
+const REMINDER_PRESET: &str = "reminder_preset";
+
+/// When of a day an item without a time is reminded about, unless changed.
+const DEFAULT_REMINDER_TIME: Time = Time::constant(9, 0, 0, 0);
+
+/// The reminders the editors offer to set in one go, unless changed:
+/// minutes before.
+const DEFAULT_REMINDER_PRESET: [u32; 2] = [10, 1];
 
 /// How long before its deadline work on a task starts, unless changed.
 pub const DEFAULT_LEAD_DAYS: u32 = 7;
@@ -150,6 +161,14 @@ pub struct Settings {
     /// How many days before its deadline a task without a start date of its
     /// own begins to show on today.
     pub lead_days: u32,
+    /// `HH:MM`: the time of day a task or event without a time is reminded
+    /// about; its reminders are counted back from there.
+    pub reminder_time: String,
+    /// The reminders the editors offer to set in one go, as minutes before,
+    /// longest first. Empty when the user wants no such shortcut.
+    pub reminder_preset: Vec<u32>,
+    /// Closing the window leaves Daybook running, so reminders keep coming.
+    pub keep_running: bool,
     /// IANA zone name offered for a task's or event's time when one is first set.
     /// `None` leaves the zone empty, so the time follows the user.
     pub default_zone: Option<String>,
@@ -174,6 +193,9 @@ pub fn load(conn: &Connection) -> Result<Settings> {
         time_format,
         text_size,
         lead_days: lead_days(conn)?,
+        reminder_time: crate::dates::format_time(reminder_time(conn)?),
+        reminder_preset: reminder_preset(conn)?,
+        keep_running: keep_running(conn)?,
         default_zone: get(conn, DEFAULT_ZONE)?.filter(|zone| !zone.is_empty()),
     })
 }
@@ -213,6 +235,42 @@ pub fn set_lead_days(conn: &Connection, days: u32) -> Result<()> {
 
 pub fn set_time_format(conn: &Connection, time_format: TimeFormat) -> Result<()> {
     set(conn, TIME_FORMAT, time_format.as_str())
+}
+
+/// The time of day an item without a time is reminded about.
+pub(crate) fn reminder_time(conn: &Connection) -> Result<Time> {
+    Ok(get(conn, REMINDER_TIME)?
+        .and_then(|text| crate::dates::parse_time(&text).ok())
+        .unwrap_or(DEFAULT_REMINDER_TIME))
+}
+
+/// Sets the time of day (`HH:MM`) an item without a time is reminded about.
+pub fn set_reminder_time(conn: &Connection, time: &str) -> Result<()> {
+    let time = crate::dates::parse_time(time)?;
+    set(conn, REMINDER_TIME, &crate::dates::format_time(time))
+}
+
+fn reminder_preset(conn: &Connection) -> Result<Vec<u32>> {
+    Ok(get(conn, REMINDER_PRESET)?.map_or_else(
+        || DEFAULT_REMINDER_PRESET.to_vec(),
+        |text| crate::reminders::decode(&text),
+    ))
+}
+
+/// Sets the reminders the editors offer to set in one go; the same limits
+/// apply as to an item's own.
+pub fn set_reminder_preset(conn: &Connection, minutes: &[u32]) -> Result<()> {
+    let cleaned = crate::reminders::clean(minutes)?;
+    set(conn, REMINDER_PRESET, &crate::reminders::encode(&cleaned))
+}
+
+/// Whether closing the window leaves Daybook running. It does unless turned off.
+pub fn keep_running(conn: &Connection) -> Result<bool> {
+    Ok(get(conn, KEEP_RUNNING)?.as_deref() != Some("no"))
+}
+
+pub fn set_keep_running(conn: &Connection, keep_running: bool) -> Result<()> {
+    set(conn, KEEP_RUNNING, if keep_running { "yes" } else { "no" })
 }
 
 pub fn set_text_size(conn: &Connection, text_size: TextSize) -> Result<()> {

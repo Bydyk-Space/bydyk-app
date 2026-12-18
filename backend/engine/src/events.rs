@@ -20,7 +20,7 @@ use crate::changes::Writer;
 use crate::dates::{self, Due, Now};
 use crate::error::{Error, Result};
 use crate::ids::{INBOX_SPACE_ID, new_id};
-use crate::{spaces, tasks, text, trash};
+use crate::{reminders, spaces, tasks, text, trash};
 
 const TABLE: &str = "events";
 const MAX_TITLE_CHARS: usize = 500;
@@ -30,7 +30,8 @@ const MAX_NOTES_CHARS: usize = 100_000;
 const COLUMNS: &str = "e.id, e.space_id, e.title, e.notes, e.location,
      coalesce(e.start_date, ''), coalesce(e.end_date, ''), e.start_time, e.end_time, e.zone,
      e.event_type, e.conference_status,
-     (SELECT count(*) FROM tasks t WHERE t.event_id = e.id AND t.deleted_at IS NULL)";
+     (SELECT count(*) FROM tasks t WHERE t.event_id = e.id AND t.deleted_at IS NULL),
+     e.reminders, e.cfp_date, e.cfp_time, e.cfp_zone";
 
 /// When an event happens, as entered.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +159,11 @@ pub struct Event {
     pub task_count: u32,
     /// The event is over.
     pub past: bool,
+    /// Minutes before it starts that a reminder is given, longest first.
+    pub reminders: Vec<u32>,
+    /// When a conference's call for proposals closes. Tasks that belong to
+    /// the event can be due then; only meaningful for a conference.
+    pub cfp: Option<Due>,
 }
 
 /// What is needed to add an event.
@@ -173,6 +179,10 @@ pub struct NewEvent {
     /// Plain text.
     pub notes: Option<String>,
     pub event_type: EventType,
+    /// Minutes before it starts that a reminder is given.
+    pub reminders: Vec<u32>,
+    /// When a conference's call for proposals closes.
+    pub cfp: Option<Due>,
 }
 
 /// Everything the event editor can change. The whole form is sent; only the
@@ -188,6 +198,10 @@ pub struct EventEdit {
     pub when: When,
     pub event_type: EventType,
     pub conference_status: ConferenceStatus,
+    pub reminders: Vec<u32>,
+    /// When a conference's call for proposals closes. Changing it moves the
+    /// tasks that are due at the deadline.
+    pub cfp: Option<Due>,
 }
 
 /// An event's start and end for one viewer.
@@ -268,6 +282,8 @@ struct Stored {
     event_type: EventType,
     conference_status: ConferenceStatus,
     task_count: u32,
+    reminders: Vec<u32>,
+    cfp: Option<Due>,
 }
 
 /// Where an event falls for the user right now: its days and times in their
@@ -394,6 +410,8 @@ fn see(stored: Stored, now: &Now) -> Result<Seen> {
             conference_status: stored.conference_status,
             task_count: stored.task_count,
             past: place.past,
+            reminders: stored.reminders,
+            cfp: stored.cfp,
         },
         place,
     })
@@ -426,7 +444,21 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
         event_type: EventType::parse(&event_type),
         conference_status: ConferenceStatus::parse(&conference_status),
         task_count: u32::try_from(task_count).unwrap_or(u32::MAX),
+        reminders: reminders::decode(&row.get::<_, String>(13)?),
+        cfp: match row.get::<_, Option<String>>(14)? {
+            Some(date) => Some(Due {
+                date,
+                time: row.get(15)?,
+                zone: row.get(16)?,
+            }),
+            None => None,
+        },
     })
+}
+
+/// A live event's CFP deadline, if it has one.
+pub(crate) fn cfp(conn: &Connection, id: &str) -> Result<Option<Due>> {
+    Ok(load(conn, id)?.cfp)
 }
 
 /// Fails unless `id` is an event that has not been deleted.
@@ -461,6 +493,10 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Resu
     check_location(location)?;
     let notes = new.notes.as_deref().unwrap_or_default();
     check_notes(notes)?;
+    let reminders = reminders::clean(&new.reminders)?;
+    if let Some(cfp) = &new.cfp {
+        cfp.validate()?;
+    }
 
     let id = new_id();
     let mut fields = vec![
@@ -483,12 +519,21 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Resu
     if new.event_type != EventType::default() {
         fields.push(("event_type", json!(new.event_type.as_str())));
     }
+    if !reminders.is_empty() {
+        fields.push(("reminders", json!(reminders::encode(&reminders))));
+    }
+    fields.extend(
+        cfp_fields(new.cfp.as_ref())
+            .into_iter()
+            .filter(|(_, value)| !value.is_null()),
+    );
     writer.set(TABLE, &id, &fields)?;
     Ok(id)
 }
 
-/// Applies the editor's form, writing only the fields that changed.
-pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &EventEdit) -> Result<()> {
+/// Applies the editor's form, writing only the fields that changed. A new
+/// CFP deadline moves the tasks that are due at it; their ids are returned.
+pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &EventEdit) -> Result<Vec<String>> {
     let current = load(writer.tx(), id)?;
     let title = clean_title(&edit.title)?;
     let location = edit.location.trim();
@@ -525,7 +570,29 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &EventEdit) -> Res
     if edit.conference_status != current.conference_status {
         fields.push(("conference_status", json!(edit.conference_status.as_str())));
     }
-    writer.set(TABLE, id, &fields)
+    let reminders = reminders::clean(&edit.reminders)?;
+    if reminders != current.reminders {
+        fields.push(("reminders", json!(reminders::encode(&reminders))));
+    }
+    let cfp_changed = edit.cfp != current.cfp;
+    if cfp_changed {
+        if let Some(cfp) = &edit.cfp {
+            cfp.validate()?;
+        }
+        fields.extend(
+            cfp_fields(edit.cfp.as_ref())
+                .into_iter()
+                .zip(cfp_fields(current.cfp.as_ref()))
+                .filter(|(after, before)| after != before)
+                .map(|(after, _)| after),
+        );
+    }
+    writer.set(TABLE, id, &fields)?;
+    if cfp_changed {
+        tasks::follow_cfp(writer, id, edit.cfp.as_ref())
+    } else {
+        Ok(Vec::new())
+    }
 }
 
 /// Sets a conference's status.
@@ -594,6 +661,14 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
 }
 
 /// The five "when" columns, in a fixed order.
+fn cfp_fields(cfp: Option<&Due>) -> [(&'static str, Json); 3] {
+    [
+        ("cfp_date", json!(cfp.map(|cfp| &cfp.date))),
+        ("cfp_time", json!(cfp.and_then(|cfp| cfp.time.as_ref()))),
+        ("cfp_zone", json!(cfp.and_then(|cfp| cfp.zone.as_ref()))),
+    ]
+}
+
 fn when_fields(when: &When) -> [(&'static str, Json); 5] {
     [
         ("start_date", json!(when.start_date)),
@@ -759,6 +834,8 @@ mod tests {
             when: current.when.clone(),
             event_type: current.event_type,
             conference_status: current.conference_status,
+            reminders: current.reminders.clone(),
+            cfp: current.cfp.clone(),
         };
         db.write(|w| update(w, &id, &unchanged));
         assert_eq!(db.changed_columns(&id).len(), created, "nothing changed");

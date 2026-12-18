@@ -4,6 +4,21 @@
 //! The schema version is SQLite's `user_version`. Before an existing database
 //! is upgraded, a copy of the file is put in the backups folder; the copy is
 //! encrypted with the same key as the original.
+//!
+//! An upgrade never asks the user for anything. That holds because of two
+//! rules, both checked by tests in `changes.rs`:
+//!
+//! * In a synced table nothing but `id` is required by the schema: every
+//!   other column is nullable or has a default. A new column therefore never
+//!   needs a value for the rows that exist, and a row half-arrived from
+//!   another device is still a valid row.
+//! * What an item must have (a title, dates that fit together) is checked by
+//!   the engine when the item is written, and reading copes with rows that
+//!   lack it. The schema is not where "required" lives, and neither is the
+//!   window: it only shows what the engine will refuse.
+//!
+//! A migration that changes what stored data means (a rename, one field
+//! becoming another) rewrites the data itself, in SQL, change log included.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -66,6 +81,31 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 9,
         name: "spaces",
         sql: include_str!("../migrations/0009_spaces.sql"),
+    },
+    Migration {
+        version: 10,
+        name: "reminders",
+        sql: include_str!("../migrations/0010_reminders.sql"),
+    },
+    Migration {
+        version: 11,
+        name: "cfp deadline",
+        sql: include_str!("../migrations/0011_cfp_deadline.sql"),
+    },
+    Migration {
+        version: 12,
+        name: "work time",
+        sql: include_str!("../migrations/0012_work_time.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "task repeat",
+        sql: include_str!("../migrations/0013_task_repeat.sql"),
+    },
+    Migration {
+        version: 14,
+        name: "task days",
+        sql: include_str!("../migrations/0014_task_days.sql"),
     },
 ];
 

@@ -4,9 +4,14 @@
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import PencilIcon from "@lucide/svelte/icons/pencil";
-  import { rescheduleTask } from "#lib/actions.ts";
+  import { replanTask, rescheduleTask } from "#lib/actions.ts";
   import { app, call } from "#lib/app.svelte.ts";
-  import { commands, type Calendar as CalendarDays, type Space } from "#lib/bindings.ts";
+  import {
+    commands,
+    type Calendar as CalendarDays,
+    type Entry,
+    type Space,
+  } from "#lib/bindings.ts";
   import { calendar as shown, type CalendarView } from "#lib/calendar.svelte.ts";
   import AddMenu from "./AddMenu.svelte";
   import CalendarEvent from "./CalendarEvent.svelte";
@@ -68,6 +73,44 @@
       .catch((error) => app.fail(error));
   });
 
+  // An event of several days keeps one lane, a place from the top, on each
+  // of its days in a week, so its days line up across the columns. Where a
+  // day has an entry in a lane but nothing in a lane above it, that place is
+  // held open by an unseen copy of whatever fills the lane on the nearest
+  // day, which gives it the right height.
+  type Line = { entry: Entry; standIn: boolean; key: string };
+  const WEEK = 7;
+  const laneOf = (entry: Entry) => (entry.kind === "task" ? null : (entry.lane ?? null));
+  const keyOf = (entry: Entry) => (entry.kind === "task" ? entry.task.id : entry.event.id);
+
+  function lines(all: CalendarDays["days"], index: number): Line[] {
+    const start = index - (index % WEEK);
+    const week = all.slice(start, start + WEEK);
+    const nearest = (lane: number) =>
+      week
+        .map((day, at) => ({
+          entry: day.entries.find((entry) => laneOf(entry) === lane),
+          away: Math.abs(start + at - index),
+        }))
+        .filter((found) => found.entry !== undefined)
+        .sort((a, b) => a.away - b.away)[0]?.entry;
+
+    const out: Line[] = [];
+    let next = 0;
+    for (const entry of all[index]?.entries ?? []) {
+      const lane = laneOf(entry);
+      for (; lane !== null && next < lane; next += 1) {
+        const filler = nearest(next);
+        if (filler) out.push({ entry: filler, standIn: true, key: `lane-${next}` });
+      }
+      if (lane !== null) next = lane + 1;
+      out.push({ entry, standIn: false, key: keyOf(entry) });
+    }
+    return out;
+  }
+
+  let laid = $derived(days ? days.days.map((_, index) => lines(days!.days, index)) : []);
+
   /** Moves one week or one month back or forward. */
   function step(by: -1 | 1) {
     shown.date =
@@ -97,7 +140,8 @@
     dropDay = null;
     if (drag.taskId === null) return;
     event.preventDefault();
-    void rescheduleTask(drag.taskId, date);
+    // Dragged from the day set to work on it, that day moves; the due date stays.
+    void (drag.planned ? replanTask(drag.taskId, date) : rescheduleTask(drag.taskId, date));
     drag.taskId = null;
   }
 </script>
@@ -199,7 +243,7 @@
     <div
       class="bg-card grid grid-cols-1 overflow-hidden rounded-lg border md:min-h-[calc(100dvh-9rem)] md:grid-cols-7"
     >
-      {#each days.days as day (day.date)}
+      {#each days.days as day, index (day.date)}
         <section
           class={[
             "group/day flex min-w-0 flex-col border-b last:border-b-0 md:border-r md:border-b-0 md:last:border-r-0",
@@ -232,13 +276,20 @@
             />
           </h2>
           <ul class="flex min-h-12 flex-1 flex-col gap-1 p-1">
-            {#each day.entries as entry (entry.kind === "task" ? entry.task.id : entry.event.id)}
+            {#each laid[index] ?? [] as { entry, standIn, key } (key)}
               {#if entry.kind === "event"}
-                <CalendarEvent {entry} variant="card" />
+                <CalendarEvent {entry} {standIn} variant="card" />
               {:else if entry.kind === "external"}
-                <CalendarExternal {entry} variant="card" />
+                <CalendarExternal {entry} {standIn} variant="card" />
               {:else}
-                <CalendarTask task={entry.task} working={entry.working} {today} variant="card" />
+                <CalendarTask
+                  task={entry.task}
+                  planned={entry.planned}
+                  occurrence={entry.occurrence ?? null}
+                  working={entry.working}
+                  {today}
+                  variant="card"
+                />
               {/if}
             {/each}
           </ul>
@@ -262,7 +313,7 @@
       <div
         class="grid flex-1 auto-rows-[minmax(4.5rem,1fr)] grid-cols-7 md:auto-rows-[minmax(6.5rem,1fr)]"
       >
-        {#each days.days as day (day.date)}
+        {#each days.days as day, index (day.date)}
           {@const outside = day.date.slice(0, 7) !== month}
           <section
             class={[
@@ -296,14 +347,16 @@
               />
             </h2>
             <ul class="flex flex-1 flex-col gap-0.5 p-1">
-              {#each day.entries as entry (entry.kind === "task" ? entry.task.id : entry.event.id)}
+              {#each laid[index] ?? [] as { entry, standIn, key } (key)}
                 {#if entry.kind === "event"}
-                  <CalendarEvent {entry} variant="chip" faded={outside} />
+                  <CalendarEvent {entry} {standIn} variant="chip" faded={outside} />
                 {:else if entry.kind === "external"}
-                  <CalendarExternal {entry} variant="chip" faded={outside} />
+                  <CalendarExternal {entry} {standIn} variant="chip" faded={outside} />
                 {:else}
                   <CalendarTask
                     task={entry.task}
+                    planned={entry.planned}
+                    occurrence={entry.occurrence ?? null}
                     working={entry.working}
                     {today}
                     variant="chip"

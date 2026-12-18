@@ -1,19 +1,29 @@
-//! Days with what is on them: tasks on their due date, and Daybook's own
-//! events and those from calendar feeds on every day they cover. The calendar's week and month views are both a run of
-//! these days, so they agree on which day something belongs to and in what
-//! order it shows.
+//! Days with what is on them: tasks on their due date and on the day set to
+//! work on them, and Daybook's own events and those from calendar feeds on
+//! every day they cover. The calendar's week and month views are both a run
+//! of these days, so they agree on which day something belongs to and in
+//! what order it shows.
 //!
 //! A task shows on its due date whether it is open, completed or overdue;
-//! an overdue task stays on the day it was due. A task before its start date
-//! is left out, and so is everything from a space that is switched off.
+//! an overdue task stays on the day it was due. One with a time to work on
+//! it shows on that day too, at that time. A repeating task shows on each of
+//! its days instead, done or not day by day, and one not done on a day that
+//! has passed counts as overdue there. Everything from a space that is
+//! switched off is left out.
 //!
 //! Order within a day:
 //!
-//! 1. events with no start time that day (all-day events, and later days of
-//!    an event that started earlier), by title, own and feed events alike;
-//! 2. whatever has a time, in time order, an event before a task at the same time;
-//! 3. tasks without a time, grouped by space (Inbox first, then spaces in
-//!    their order), each group in manual order.
+//! 1. events that cover more than one day, each in its lane (see below);
+//! 2. one-day events with no start time, by title, own and feed events alike;
+//! 3. whatever has a time, in time order, an event before a task at the same time;
+//! 4. tasks without a time, grouped by space (Inbox first, then spaces in
+//!    their order), each group in manual order;
+//! 5. on today, the tasks being worked on.
+//!
+//! An event that covers several days is given a lane, a place counted from
+//! the top, that it keeps on each of its days within a week, so the days of
+//! one event line up across the columns. A week here is seven days counted
+//! from the first day asked for, which is how both calendar views ask.
 
 use jiff::civil::{Date, Time};
 use rusqlite::Connection;
@@ -59,9 +69,18 @@ pub struct Day {
     rename_all_fields = "camelCase"
 )]
 pub enum Entry {
-    /// A task on the day it is due, or on today while it is being worked on.
+    /// A task on the day it is due, on the day set to work on it, or on
+    /// today while it is being worked on.
     Task {
         task: Task,
+        /// The task is here because this is the day set to work on it, at
+        /// that time if it has one. When it is due the same day, this is its
+        /// only entry there.
+        planned: bool,
+        /// For a repeating task: the day (`YYYY-MM-DD`) this entry is, to
+        /// tick it off by. The task's `completed` and `overdue` are then
+        /// about this day.
+        occurrence: Option<String>,
         /// The task is here because today is in its working window (from
         /// its start date up to its deadline) or because it is overdue; the
         /// day it is due is another one.
@@ -78,6 +97,10 @@ pub enum Entry {
         starts: Option<String>,
         /// `HH:MM` if the event ends on this day at a set time.
         ends: Option<String>,
+        /// For an event of several days: its place from the top, from 0,
+        /// the same on each of its days in a week. A day that has an entry
+        /// in a lane but none in the lanes before it leaves those empty.
+        lane: Option<u32>,
     },
     /// An event from a calendar feed on one of the days it covers. The other
     /// fields mean what they do for [`Entry::Event`].
@@ -87,6 +110,7 @@ pub enum Entry {
         days: u32,
         starts: Option<String>,
         ends: Option<String>,
+        lane: Option<u32>,
     },
 }
 
@@ -108,11 +132,15 @@ struct Place {
     tie: String,
 }
 
-const UNTIMED_EVENTS: u8 = 0;
-const TIMED: u8 = 1;
-const UNTIMED_TASKS: u8 = 2;
+/// Events of several days, in their lanes.
+const LANES: u8 = 0;
+const UNTIMED_EVENTS: u8 = 1;
+const TIMED: u8 = 2;
+const UNTIMED_TASKS: u8 = 3;
 /// Tasks being worked on, after everything that belongs to the day itself.
-const WORKING_TASKS: u8 = 3;
+const WORKING_TASKS: u8 = 4;
+/// The days that share lanes: a row of the calendar.
+const WEEK: usize = 7;
 
 /// What decides which tasks and events a calendar shows.
 #[derive(Debug, Clone, Copy)]
@@ -124,12 +152,13 @@ pub struct Shown<'a> {
     pub lead_days: u32,
 }
 
-/// The days `from..=to` (`YYYY-MM-DD`) with the tasks due on them, open or
-/// completed, and the events that cover them, from the spaces that are
-/// switched on. Today also carries the open tasks being worked on: those
-/// whose start date has come (`lead_days` before the deadline when they have
-/// none of their own) and those that are overdue; and the tasks due on
-/// another day that were completed today.
+/// The days `from..=to` (`YYYY-MM-DD`) with the tasks due on them or set to
+/// be worked on then, open or completed, and the events that cover them,
+/// from the spaces that are switched on. Today also carries the open tasks
+/// being worked on: those whose start date has come (`lead_days` before the
+/// deadline when they have none of their own), those that are overdue and
+/// those whose day to work on them has passed; and the tasks of another day
+/// that were completed today.
 pub fn calendar(
     conn: &Connection,
     shown: &Shown<'_>,
@@ -171,40 +200,7 @@ fn days(
         .map(|offset| (dates::add_days(from, offset), Vec::new()))
         .collect();
 
-    let today = now.today();
-    for seen in tasks {
-        let Some((date, _)) = seen.local else {
-            continue;
-        };
-        if let Some((_, entries)) = days.iter_mut().find(|(day, _)| *day == date) {
-            entries.push((
-                task_place(seen),
-                Entry::Task {
-                    task: seen.task.clone(),
-                    working: false,
-                },
-            ));
-        }
-        if date != today
-            && carried(seen, date, today, shown.lead_days)
-            && let Some((_, entries)) = days.iter_mut().find(|(day, _)| *day == today)
-        {
-            entries.push((
-                Place {
-                    group: WORKING_TASKS,
-                    time: None,
-                    // Nearest deadline first; overdue ones before those.
-                    rank: i64::from(dates::days_between(today, date)),
-                    position: seen.position,
-                    tie: seen.task.id.clone(),
-                },
-                Entry::Task {
-                    task: seen.task.clone(),
-                    working: true,
-                },
-            ));
-        }
-    }
+    put_tasks(&mut days, tasks, shown, from, to, now);
 
     for seen in events::between(conn, from, to, now)?
         .into_iter()
@@ -218,6 +214,7 @@ fn days(
                 days: on.days,
                 starts: on.starts,
                 ends: on.ends,
+                lane: None,
             }
         });
     }
@@ -234,12 +231,95 @@ fn days(
                 days: on.days,
                 starts: on.starts,
                 ends: on.ends,
+                lane: None,
             }
         });
     }
 
-    Ok(days
-        .into_iter()
+    Ok(in_order(days))
+}
+
+/// Puts each task on the days it belongs to: its due day, the day set to
+/// work on it, today while it is carried, or each of its days if it repeats.
+fn put_tasks(
+    days: &mut [(Date, Vec<(Place, Entry)>)],
+    tasks: &[tasks::Seen],
+    shown: &Shown<'_>,
+    from: Date,
+    to: Date,
+    now: &Now,
+) {
+    let today = now.today();
+    for seen in tasks {
+        if seen.task.repeat.is_some() {
+            for each in seen.occurrences(from, to, now) {
+                let (date, time) = each.local;
+                let mut task = seen.task.clone();
+                task.completed = each.done;
+                task.overdue = !each.done && date < today;
+                if let Some((_, entries)) = days.iter_mut().find(|(day, _)| *day == date) {
+                    entries.push((
+                        task_place(seen, time),
+                        Entry::Task {
+                            task,
+                            planned: true,
+                            occurrence: Some(each.day.to_string()),
+                            working: false,
+                        },
+                    ));
+                }
+            }
+            continue;
+        }
+        let due = seen.local.map(|(date, _)| date);
+        let work = seen.work.map(|(date, _)| date);
+        let mut put = |date: Date, place: Place, planned: bool, working: bool| {
+            if let Some((_, entries)) = days.iter_mut().find(|(day, _)| *day == date) {
+                let task = seen.task.clone();
+                entries.push((
+                    place,
+                    Entry::Task {
+                        task,
+                        planned,
+                        occurrence: None,
+                        working,
+                    },
+                ));
+            }
+        };
+        if let Some((date, time)) = seen.work {
+            put(date, task_place(seen, time), true, false);
+        }
+        if let Some((date, time)) = seen.local
+            && Some(date) != work
+        {
+            put(date, task_place(seen, time), false, false);
+        }
+        // The nearer of its days decides where it sorts among those carried.
+        let Some(nearest) = due.into_iter().chain(work).min() else {
+            continue;
+        };
+        if due != Some(today) && work != Some(today) && carried(seen, today, shown.lead_days) {
+            let place = Place {
+                group: WORKING_TASKS,
+                time: None,
+                // Nearest deadline first; overdue ones before those.
+                rank: i64::from(dates::days_between(today, due.unwrap_or(nearest))),
+                position: seen.position,
+                tie: seen.task.id.clone(),
+            };
+            put(today, place, false, true);
+        }
+    }
+}
+
+/// Puts each day's entries in the order they are shown, with the events of
+/// several days in their lanes.
+fn in_order(mut days: Vec<(Date, Vec<(Place, Entry)>)>) -> Vec<Day> {
+    for week in days.chunks_mut(WEEK) {
+        assign_lanes(week);
+    }
+    days.into_iter()
         .map(|(date, mut entries)| {
             entries.sort_by(|(a, _), (b, _)| a.cmp(b));
             Day {
@@ -247,17 +327,108 @@ fn days(
                 entries: entries.into_iter().map(|(_, entry)| entry).collect(),
             }
         })
-        .collect())
+        .collect()
 }
 
-/// Whether a task due on another day also sits on today: an open one from
-/// the day work on it starts until it is done, however far past its deadline
-/// that gets; one done today for the rest of the day.
-fn carried(seen: &tasks::Seen, due: Date, today: Date, lead_days: u32) -> bool {
+/// Whether a task of another day also sits on today: an open one from the
+/// day work on it starts until it is done, however far past its deadline
+/// that gets, and one whose day to work on it has passed; one done today for
+/// the rest of the day.
+fn carried(seen: &tasks::Seen, today: Date, lead_days: u32) -> bool {
     if seen.task.completed {
-        seen.completed_on == Some(today)
-    } else {
-        due < today || work_starts(seen, due, lead_days) <= today
+        return seen.completed_on == Some(today);
+    }
+    let started = seen
+        .local
+        .is_some_and(|(due, _)| due < today || work_starts(seen, due, lead_days) <= today);
+    started || seen.work.is_some_and(|(day, _)| day < today)
+}
+
+/// Gives each event of several days a lane for the days of one week: the
+/// lowest that is free on all of its days there. Those that start earlier
+/// choose first, then the longer, then by title.
+fn assign_lanes(week: &mut [(Date, Vec<(Place, Entry)>)]) {
+    /// An event of several days and the days of the week it is on.
+    struct Run {
+        id: String,
+        title: String,
+        on: Vec<usize>,
+    }
+
+    let mut runs: Vec<Run> = Vec::new();
+    for (index, (_, entries)) in week.iter().enumerate() {
+        for (_, entry) in entries {
+            let Some((id, title)) = several_days(entry) else {
+                continue;
+            };
+            match runs.iter_mut().find(|run| run.id == id) {
+                Some(run) => run.on.push(index),
+                None => runs.push(Run {
+                    id: id.to_string(),
+                    title: title.to_lowercase(),
+                    on: vec![index],
+                }),
+            }
+        }
+    }
+    runs.sort_by(|a, b| {
+        (a.on.first(), b.on.len(), &a.title, &a.id).cmp(&(
+            b.on.first(),
+            a.on.len(),
+            &b.title,
+            &b.id,
+        ))
+    });
+
+    // For each lane, the days of the week on which it is taken.
+    let mut taken: Vec<[bool; WEEK]> = Vec::new();
+    for run in &runs {
+        let free = |lane: &[bool; WEEK]| {
+            run.on
+                .iter()
+                .all(|day| !lane.get(*day).copied().unwrap_or(true))
+        };
+        let lane = taken.iter().position(free).unwrap_or_else(|| {
+            taken.push([false; WEEK]);
+            taken.len() - 1
+        });
+        if let Some(days) = taken.get_mut(lane) {
+            for day in &run.on {
+                if let Some(slot) = days.get_mut(*day) {
+                    *slot = true;
+                }
+            }
+        }
+        let lane = u32::try_from(lane).unwrap_or(u32::MAX);
+        for (_, entries) in week.iter_mut() {
+            for (place, entry) in entries {
+                if several_days(entry).is_some_and(|(id, _)| id == run.id) {
+                    set_lane(entry, lane);
+                    *place = Place {
+                        group: LANES,
+                        time: None,
+                        rank: i64::from(lane),
+                        position: 0,
+                        tie: run.id.clone(),
+                    };
+                }
+            }
+        }
+    }
+}
+
+/// The id and title of an entry that is one day of a longer event.
+fn several_days(entry: &Entry) -> Option<(&str, &str)> {
+    match entry {
+        Entry::Event { event, days, .. } if *days > 1 => Some((&event.id, &event.title)),
+        Entry::External { event, days, .. } if *days > 1 => Some((&event.id, &event.title)),
+        _ => None,
+    }
+}
+
+fn set_lane(entry: &mut Entry, to: u32) {
+    if let Entry::Event { lane, .. } | Entry::External { lane, .. } = entry {
+        *lane = Some(to);
     }
 }
 
@@ -271,8 +442,9 @@ fn work_starts(seen: &tasks::Seen, due: Date, lead_days: u32) -> Date {
         .unwrap_or_else(|| dates::add_days(due, -i32::try_from(lead_days).unwrap_or(0)))
 }
 
-fn task_place(seen: &tasks::Seen) -> Place {
-    match seen.local.and_then(|(_, time)| time) {
+/// Where a task sorts on a day it is on at `time`, or with no time.
+fn task_place(seen: &tasks::Seen, time: Option<Time>) -> Place {
+    match time {
         Some(time) => Place {
             group: TIMED,
             time: Some(time),

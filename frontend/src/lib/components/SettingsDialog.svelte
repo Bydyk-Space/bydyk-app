@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { app, keepOpenForToast } from "#lib/app.svelte.ts";
+  import { app, call, keepOpenForToast } from "#lib/app.svelte.ts";
+  import { commands } from "#lib/bindings.ts";
   import type { TextSize, Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
   import { systemZone } from "#lib/dates.ts";
   import Segments from "./Segments.svelte";
+  import RemindersField from "./RemindersField.svelte";
+  import TimeField from "./TimeField.svelte";
+  import { Checkbox } from "./ui/checkbox/index.ts";
   import { Button } from "./ui/button/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
   import * as NativeSelect from "./ui/native-select/index.ts";
@@ -62,13 +66,45 @@
     app.setTextSize(textSize).catch((error) => app.fail(error));
   }
 
+  function chooseReminderTime(time: string) {
+    app.setReminderTime(time).catch((error) => app.fail(error));
+  }
+
+  function chooseReminderPreset(minutes: number[]) {
+    app.setReminderPreset(minutes).catch((error) => app.fail(error));
+  }
+
+  function chooseKeepRunning(keepRunning: boolean) {
+    app.setKeepRunning(keepRunning).catch((error) => app.fail(error));
+  }
+
+  // Kept by the system, not in Daybook's settings; null where it cannot be
+  // set (a development build), and then the choice is not offered.
+  let startAtLogin = $state<boolean | null>(null);
+  $effect(() => {
+    if (open) {
+      call(commands.startAtLogin())
+        .then((enabled) => (startAtLogin = enabled))
+        .catch((error) => app.fail(error));
+    }
+  });
+
+  function chooseStartAtLogin(enabled: boolean) {
+    call(commands.setStartAtLogin(enabled))
+      .then((now) => (startAtLogin = now))
+      .catch((error) => app.fail(error));
+  }
+
   function chooseTimeFormat(timeFormat: TimeFormat) {
     app.setTimeFormat(timeFormat).catch((error) => app.fail(error));
   }
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="gap-5" onInteractOutside={keepOpenForToast}>
+  <Dialog.Content
+    class="max-h-[calc(100dvh-2rem)] gap-5 overflow-y-auto"
+    onInteractOutside={keepOpenForToast}
+  >
     <Dialog.Header>
       <Dialog.Title>Settings</Dialog.Title>
     </Dialog.Header>
@@ -135,6 +171,55 @@
         wins over this.
       </span>
     </label>
+
+    <div class="group-box">
+      <span class="field-label">Reminders</span>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+        <span>Without a time of day, remind at</span>
+        <TimeField
+          value={app.settings.reminderTime}
+          label="Time of day for reminders"
+          required
+          onchange={chooseReminderTime}
+        />
+      </div>
+      <p class="hint">
+        A task or an event that has a date but no time is reminded about at this time, on the day or
+        as many days before as its reminder says.
+      </p>
+      <div class="grid gap-1.5">
+        <span class="text-sm">Reminders set in one go</span>
+        <RemindersField
+          bind:value={() => app.settings.reminderPreset, chooseReminderPreset}
+          timed
+          quick={false}
+        />
+        <p class="hint">
+          A task or an event with a time offers to set all of these at once. With none, it does not
+          offer.
+        </p>
+      </div>
+      <label class="flex items-start gap-2 text-sm">
+        <Checkbox
+          class="mt-0.5"
+          checked={app.settings.keepRunning}
+          onCheckedChange={chooseKeepRunning}
+        />
+        <span>
+          Keep Daybook running when its window is closed
+          <span class="hint block">
+            Reminders only come while Daybook runs. Closed this way, it stays in the menu bar or
+            tray; quit it from there.
+          </span>
+        </span>
+      </label>
+      {#if startAtLogin !== null}
+        <label class="flex items-start gap-2 text-sm">
+          <Checkbox class="mt-0.5" checked={startAtLogin} onCheckedChange={chooseStartAtLogin} />
+          <span>Start Daybook when I log in</span>
+        </label>
+      {/if}
+    </div>
 
     <div class="grid gap-1.5">
       <ZoneField

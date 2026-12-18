@@ -12,12 +12,14 @@ use std::sync::{Mutex, MutexGuard};
 use engine::agenda::Calendar;
 use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
 use engine::feeds::{Feed, FeedEdit, NewFeed, Which};
+use engine::reminders::Reminder;
 use engine::settings::{Settings, TextSize, Theme, TimeFormat, WeekStart};
 use engine::spaces::{Color, Removed, Space};
 use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::trash::Trash;
 use engine::{Status, Vault};
 use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt;
 use zeroize::Zeroizing;
 
@@ -265,13 +267,18 @@ pub(crate) fn update_task(
     Ok(state.vault().update_task(&id, &edit)?)
 }
 
+/// Marks a task done or not done. `day` (`YYYY-MM-DD`) says which day of a
+/// repeating task; without one it is today.
 #[tauri::command(async)]
 pub(crate) fn set_task_completed(
     state: State<'_, AppState>,
     id: String,
     completed: bool,
+    day: Option<String>,
 ) -> CommandResult<()> {
-    Ok(state.vault().set_task_completed(&id, completed)?)
+    Ok(state
+        .vault()
+        .set_task_completed(&id, completed, day.as_deref())?)
 }
 
 /// Moves a task to another day (`YYYY-MM-DD`) keeping its time, or clears
@@ -283,6 +290,17 @@ pub(crate) fn reschedule_task(
     date: Option<String>,
 ) -> CommandResult<()> {
     Ok(state.vault().reschedule_task(&id, date.as_deref())?)
+}
+
+/// Moves the time to work on a task to another day (`YYYY-MM-DD`), keeping
+/// the time of day.
+#[tauri::command(async)]
+pub(crate) fn replan_task(
+    state: State<'_, AppState>,
+    id: String,
+    date: String,
+) -> CommandResult<()> {
+    Ok(state.vault().replan_task(&id, &date)?)
 }
 
 /// Moves a task to sit just before `before` in its space, or to the end when it is `null`.
@@ -438,6 +456,80 @@ pub(crate) fn refresh_feeds(
 #[tauri::command(async)]
 pub(crate) fn trash(state: State<'_, AppState>) -> CommandResult<Trash> {
     Ok(state.vault().trash()?)
+}
+
+// ---------------------------------------------------------------- reminders
+
+/// The reminders that came due while Daybook was not running and have not
+/// been dismissed, oldest first.
+#[tauri::command(async)]
+pub(crate) fn missed_reminders(state: State<'_, AppState>) -> CommandResult<Vec<Reminder>> {
+    Ok(state.vault().missed_reminders()?)
+}
+
+#[tauri::command(async)]
+pub(crate) fn dismiss_missed_reminders(state: State<'_, AppState>) -> CommandResult<()> {
+    Ok(state.vault().dismiss_missed_reminders()?)
+}
+
+/// Sets the time of day (`HH:MM`) a task or event without a time is
+/// reminded about.
+#[tauri::command(async)]
+pub(crate) fn set_reminder_time(
+    state: State<'_, AppState>,
+    time: String,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_reminder_time(&time)?)
+}
+
+/// Sets the reminders the editors offer to set in one go, as minutes before.
+#[tauri::command(async)]
+pub(crate) fn set_reminder_preset(
+    state: State<'_, AppState>,
+    minutes: Vec<u32>,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_reminder_preset(&minutes)?)
+}
+
+/// Sets whether closing the window leaves Daybook running in the tray or
+/// menu bar, so reminders keep coming.
+#[tauri::command(async)]
+pub(crate) fn set_keep_running(
+    state: State<'_, AppState>,
+    keep_running: bool,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_keep_running(keep_running)?)
+}
+
+/// Whether Daybook starts when the user logs in. `null` where that cannot be
+/// set: a development build, which must not register itself with the system.
+#[tauri::command(async)]
+pub(crate) fn start_at_login(app: AppHandle) -> CommandResult<Option<bool>> {
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
+    app.autolaunch()
+        .is_enabled()
+        .map(Some)
+        .map_err(|e| CommandError::internal(format!("could not read the login setting: {e}")))
+}
+
+/// Makes Daybook start, or stop starting, when the user logs in. The system
+/// keeps this, not the database. Returns the setting as it now is.
+#[tauri::command(async)]
+pub(crate) fn set_start_at_login(app: AppHandle, enabled: bool) -> CommandResult<Option<bool>> {
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
+    let launcher = app.autolaunch();
+    let changed = if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    };
+    changed
+        .map_err(|e| CommandError::internal(format!("could not change the login setting: {e}")))?;
+    start_at_login(app)
 }
 
 // ---------------------------------------------------------------- settings

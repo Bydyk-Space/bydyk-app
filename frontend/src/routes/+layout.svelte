@@ -7,6 +7,7 @@
   import { commands, type Space } from "#lib/bindings.ts";
   import ContextMenu from "#lib/components/ContextMenu.svelte";
   import EventEditor from "#lib/components/EventEditor.svelte";
+  import MissedReminders from "#lib/components/MissedReminders.svelte";
   import ExternalEventDialog from "#lib/components/ExternalEventDialog.svelte";
   import RecoveryCode from "#lib/components/RecoveryCode.svelte";
   import Sidebar from "#lib/components/Sidebar.svelte";
@@ -147,6 +148,7 @@
   {/if}
   <TaskEditor />
   <ContextMenu />
+  <MissedReminders />
 {/if}
 
 <Toaster position="bottom-center" />

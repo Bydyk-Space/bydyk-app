@@ -3,12 +3,14 @@
   import { addTask, deleteTask, saveTask } from "#lib/actions.ts";
   import { app, call, keepOpenForToast, type TaskEditorState } from "#lib/app.svelte.ts";
   import { clock } from "#lib/clock.ts";
-  import { commands, type Event } from "#lib/bindings.ts";
-  import { localToday } from "#lib/dates.ts";
+  import { commands, type Event, type Repeat } from "#lib/bindings.ts";
+  import { localToday, shortDate } from "#lib/dates.ts";
   import { eventDates } from "#lib/events.ts";
   import DateField from "./DateField.svelte";
+  import RemindersField from "./RemindersField.svelte";
   import TimeField from "./TimeField.svelte";
   import { Button } from "./ui/button/index.ts";
+  import { Checkbox } from "./ui/checkbox/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
   import { Input } from "./ui/input/index.ts";
   import * as NativeSelect from "./ui/native-select/index.ts";
@@ -27,10 +29,34 @@
   let time = $state("");
   let zone = $state("");
   let startDate = $state("");
+  // When to work on it: a day, with or without a time, apart from the due date.
+  let workDate = $state("");
+  let workTime = $state("");
+  let workZone = $state("");
+  /** Worked on anew each day from the day to work on it; "" for a task that does not repeat. */
+  let repeat = $state<Repeat | "">("");
+  /** Minutes before the time to work on it, or else before it is due, that a reminder is given. */
+  let reminders = $state<number[]>([]);
   /** The event the task belongs to; "" for none. */
   let eventId = $state("");
   /** The events a task can be linked to, loaded each time the dialog opens. */
   let events = $state<Event[]>([]);
+  /** Due at the CFP deadline of the conference it belongs to, not on a date of its own. */
+  let dueAtCfp = $state(false);
+  // The deadline it can be due at: that of the event picked, if it has one.
+  let cfp = $derived(events.find((event) => event.id === eventId)?.cfp ?? null);
+  let followsCfp = $derived(dueAtCfp && cfp !== null);
+  let cfpText = $derived(
+    cfp
+      ? [
+          shortDate(cfp.date, localToday()),
+          cfp.time ? `at ${clock(cfp.time)}` : null,
+          cfp.time && cfp.zone ? `(${cfp.zone})` : null,
+        ]
+          .filter((part) => part)
+          .join(" ")
+      : "",
+  );
 
   let defaultZone = $derived(app.settings.defaultZone ?? "");
   // Set when the dialog opens and kept while it fades out after closing, so
@@ -57,7 +83,13 @@
       time = task.due?.time ?? "";
       zone = task.due?.zone ?? "";
       startDate = task.startDate ?? "";
+      workDate = task.work?.date ?? "";
+      workTime = task.work?.time ?? "";
+      workZone = task.work?.zone ?? "";
+      repeat = task.repeat ?? "";
+      reminders = [...task.reminders];
       eventId = task.eventId ?? "";
+      dueAtCfp = task.dueAtCfp;
     } else {
       title = "";
       notes = "";
@@ -66,7 +98,13 @@
       time = "";
       zone = "";
       startDate = "";
+      workDate = "";
+      workTime = "";
+      workZone = "";
+      repeat = "";
+      reminders = [];
       eventId = state.eventId ?? "";
+      dueAtCfp = false;
     }
   }
 
@@ -87,14 +125,50 @@
     if (first && zone === "") zone = defaultZone;
   }
 
+  // The same holds for the time to work on it.
+  function setWorkDate(value: string) {
+    workDate = value;
+    if (value === "") {
+      setWorkTime("");
+      // Repeating starts from this day.
+      repeat = "";
+    }
+  }
+
+  function setWorkTime(value: string) {
+    const first = workTime === "" && value !== "";
+    workTime = value;
+    if (value === "") workZone = "";
+    else if (workDate === "") workDate = localToday();
+    if (first && workZone === "") workZone = defaultZone;
+  }
+
+  // Reminders count back from the time to work on it when there is one,
+  // and from the due date otherwise.
+  let remindedOf = $derived(workDate !== "" ? "work" : "due");
+  let reminderTimed = $derived.by(() => {
+    if (workDate !== "") return workTime !== "";
+    return followsCfp ? Boolean(cfp?.time) : time !== "";
+  });
+
   let valid = $derived(title.trim() !== "");
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
     const state = app.taskEditor;
     if (!state || !valid || busy) return;
-    // A time needs a date, and a zone needs a time.
-    const due = date ? { date, time: time || null, zone: time && zone ? zone : null } : null;
+    const repeats = repeat !== "" && workDate !== "";
+    // A time needs a date, and a zone needs a time. The due date of a task
+    // that repeats is its last day, with no time of its own.
+    const dueTime = repeats ? "" : time;
+    const due = date ? { date, time: dueTime || null, zone: dueTime && zone ? zone : null } : null;
+    const atCfp = followsCfp && !repeats;
+    const work = workDate
+      ? { date: workDate, time: workTime || null, zone: workTime && workZone ? workZone : null }
+      : null;
+    // Without any date there is nothing for a reminder to count back from.
+    const kept = due || atCfp || work ? reminders : [];
+    const start = repeats ? null : startDate || null;
     busy = true;
     const saved =
       state.mode === "edit"
@@ -103,16 +177,24 @@
             notes,
             spaceId,
             due,
-            startDate: startDate || null,
+            startDate: start,
+            work,
+            repeat: repeats ? repeat || null : null,
             eventId: eventId || null,
+            reminders: kept,
+            dueAtCfp: atCfp,
           })
         : await addTask({
             title,
             spaceId,
             due,
-            startDate: startDate || null,
+            startDate: start,
+            work,
+            repeat: repeats ? repeat || null : null,
             notes: notes || null,
             eventId: eventId || null,
+            reminders: kept,
+            dueAtCfp: atCfp,
           });
     busy = false;
     if (saved) app.taskEditor = null;
@@ -155,27 +237,98 @@
         </NativeSelect.Root>
       </label>
 
+      <!-- Everything about when: the deadline, the time to work on it and
+           the day work starts, each optional. -->
       <div class="group-box">
-        <span class="field-label">Due</span>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <DateField bind:value={() => date, setDate} label="Due date" />
-          <TimeField bind:value={() => time, setTime} label="Due time" />
+        <span class="field-label">Dates</span>
+
+        <div class="grid gap-2">
+          <span class="text-sm font-medium">{repeat ? "Last day" : "Due"}</span>
+          {#if cfp && !repeat}
+            <label class="flex items-start gap-2 text-sm">
+              <Checkbox
+                class="mt-0.5"
+                checked={dueAtCfp}
+                onCheckedChange={(checked) => (dueAtCfp = checked)}
+              />
+              <span>
+                At the CFP deadline
+                <span class="hint block">
+                  {cfpText}. The task moves with the deadline if it changes.
+                </span>
+              </span>
+            </label>
+          {/if}
+          {#if repeat}
+            <DateField bind:value={() => date, setDate} label="Last day" emptyLabel="No last day" />
+            <p class="hint">Left empty, the task repeats until you delete it.</p>
+          {:else if !followsCfp}
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <DateField bind:value={() => date, setDate} label="Due date" />
+              <TimeField bind:value={() => time, setTime} label="Due time" />
+            </div>
+            {#if date && time}
+              <ZoneChoice bind:value={zone} pinned={`Due at ${clock(time)} in ${zone}`} />
+            {/if}
+          {/if}
         </div>
-        {#if date && time}
-          <ZoneChoice bind:value={zone} pinned={`Due at ${clock(time)} in ${zone}`} />
+
+        <div class="grid gap-2 border-t pt-3">
+          <span class="text-sm font-medium">Work on it</span>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <DateField
+              bind:value={() => workDate, setWorkDate}
+              label="Day to work on it"
+              emptyLabel="Add a day"
+            />
+            <TimeField bind:value={() => workTime, setWorkTime} label="Time to work on it" />
+          </div>
+          {#if workDate}
+            <NativeSelect.Root class="w-full" aria-label="Repeat" bind:value={repeat}>
+              <NativeSelect.Option value="">Does not repeat</NativeSelect.Option>
+              <NativeSelect.Option value="daily">Every day</NativeSelect.Option>
+              <NativeSelect.Option value="weekdays">Weekdays (Mon–Fri)</NativeSelect.Option>
+            </NativeSelect.Root>
+          {/if}
+          {#if workDate && workTime}
+            <ZoneChoice bind:value={workZone} pinned={`At ${clock(workTime)} in ${workZone}`} />
+          {/if}
+          <p class="hint">
+            {#if repeat}
+              The task shows on each day from this one, at this time if you set one, and is ticked
+              off day by day. A day that passes without it shows as missed.
+            {:else}
+              The task shows on this day in the calendar, at this time if you set one, as well as on
+              its due day. With a day set, it can repeat.
+            {/if}
+          </p>
+        </div>
+
+        {#if !repeat}
+          <div class="grid gap-2 border-t pt-3">
+            <span class="text-sm font-medium">Start working</span>
+            <DateField bind:value={startDate} label="Start working" emptyLabel="Add start date" />
+            <p class="hint">
+              From this day until it is done, the task shows on today in the calendar as well as on
+              its due day. Left empty, that is
+              {app.settings.leadDays === 0
+                ? "the due day itself"
+                : `${app.settings.leadDays} ${app.settings.leadDays === 1 ? "day" : "days"} before it is due`}.
+            </p>
+          </div>
         {/if}
       </div>
 
-      <div class="group-box">
-        <span class="field-label">Start working</span>
-        <DateField bind:value={startDate} label="Start working" emptyLabel="Add start date" />
-        <p class="hint">
-          From this day until it is done, the task shows on today in the calendar as well as on its
-          due day. Left empty, that is
-          {app.settings.leadDays === 0
-            ? "the due day itself"
-            : `${app.settings.leadDays} ${app.settings.leadDays === 1 ? "day" : "days"} before it is due`}.
-        </p>
+      <div class="field">
+        <span class="field-label">Remind me</span>
+        <RemindersField
+          bind:value={reminders}
+          timed={reminderTimed}
+          dated={followsCfp || date !== "" || workDate !== ""}
+        />
+        {#if reminders.length > 0 && remindedOf === "work" && (date !== "" || followsCfp)}
+          <p class="hint">Counted back from the time to work on it, not from when it is due.</p>
+        {/if}
       </div>
 
       {#if events.length > 0}

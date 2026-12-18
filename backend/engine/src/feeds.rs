@@ -22,7 +22,7 @@ use crate::dates::{self, Now};
 use crate::error::{Error, Result};
 use crate::events::{self, LocalWhen, Placement, When};
 use crate::ids::{INBOX_SPACE_ID, new_id};
-use crate::{ics, spaces, text, trash};
+use crate::{ics, reminders, spaces, text, trash};
 
 const TABLE: &str = "feeds";
 const MAX_NAME_CHARS: usize = 80;
@@ -59,6 +59,9 @@ pub struct Feed {
     /// The user's email address in this calendar, when they gave one. Empty
     /// otherwise, and the calendar's owner is worked out from the feed.
     pub email: String,
+    /// Minutes before each of its events starts that a reminder is given;
+    /// `None` for no reminders.
+    pub reminder: Option<u32>,
 }
 
 /// The user's answer to an invitation.
@@ -108,6 +111,8 @@ pub struct NewFeed {
     /// The user's email address in this calendar, to find their answers to
     /// invitations. Left empty, the calendar's owner is worked out.
     pub email: Option<String>,
+    /// Minutes before each of its events starts that a reminder is given.
+    pub reminder: Option<u32>,
 }
 
 /// What can be changed about a subscription.
@@ -122,6 +127,9 @@ pub struct FeedEdit {
     /// The user's email address in this calendar; empty for none. A change
     /// shows in the events once the feed is next fetched.
     pub email: String,
+    /// Minutes before each of its events starts that a reminder is given;
+    /// `None` for no reminders.
+    pub reminder: Option<u32>,
 }
 
 /// An event from a feed. It cannot be changed in Daybook.
@@ -169,6 +177,10 @@ pub enum Which<'a> {
 pub(crate) struct Seen {
     pub(crate) event: ExternalEvent,
     pub(crate) place: Placement,
+    /// The feed's own id for the event; the same on every date of a repeating one.
+    pub(crate) uid: String,
+    /// The feed's reminder, in minutes before the event starts.
+    pub(crate) reminder: Option<u32>,
 }
 
 // ---------------------------------------------------------------- reading
@@ -177,7 +189,8 @@ pub(crate) struct Seen {
 pub fn list(conn: &Connection, now: &Now) -> Result<Vec<Feed>> {
     let mut statement = conn.prepare(
         "SELECT f.id, f.name, f.space_id, f.url, s.fetched_at, s.error,
-                (SELECT count(*) FROM feed_events e WHERE e.feed_id = f.id), f.email
+                (SELECT count(*) FROM feed_events e WHERE e.feed_id = f.id), f.email,
+                f.reminder_minutes
            FROM feeds f LEFT JOIN feed_state s ON s.feed_id = f.id
           WHERE f.deleted_at IS NULL
           ORDER BY f.created_at, f.id",
@@ -201,6 +214,7 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Vec<Feed>> {
                 }),
                 error: row.get(5)?,
                 email: row.get(7)?,
+                reminder: row.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -241,6 +255,19 @@ pub fn requests(conn: &Connection, which: Which<'_>, now: &Now) -> Result<Vec<Re
     Ok(requests)
 }
 
+/// Whether a feed has yet to be fetched for the first time.
+pub(crate) fn never_fetched(conn: &Connection, id: &str) -> Result<bool> {
+    let fetched: Option<i64> = conn
+        .query_row(
+            "SELECT fetched_at FROM feed_state WHERE feed_id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(fetched.is_none())
+}
+
 /// The events of live feeds that may touch the days `from..=to` in the user's
 /// zone. Invitations the user declined are left out: they are not going.
 pub(crate) fn between(
@@ -253,7 +280,8 @@ pub(crate) fn between(
     // query takes a day's margin and the exact check is done after converting.
     let mut statement = conn.prepare(
         "SELECT e.id, e.feed_id, f.name, f.url, f.space_id, e.title, e.location, e.notes,
-                e.start_date, e.end_date, e.start_time, e.end_time, e.zone, e.response
+                e.start_date, e.end_date, e.start_time, e.end_time, e.zone, e.response,
+                e.uid, f.reminder_minutes
            FROM feed_events e JOIN feeds f ON f.id = e.feed_id AND f.deleted_at IS NULL
           WHERE e.end_date >= ?1 AND e.start_date <= ?2
             AND (e.response IS NULL OR e.response <> 'declined')",
@@ -298,18 +326,25 @@ pub(crate) fn between(
                     past: false,
                     response: response.as_deref().and_then(Response::parse),
                 };
-                Ok((event, when))
+                let uid: String = row.get(14)?;
+                let reminder: Option<u32> = row.get(15)?;
+                Ok((event, when, uid, reminder))
             },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(rows
         .into_iter()
-        .filter_map(|(mut event, when)| {
+        .filter_map(|(mut event, when, uid, reminder)| {
             let place = events::place(&when, now).ok()?;
             event.local = place.local();
             event.past = place.past;
-            Some(Seen { event, place })
+            Some(Seen {
+                event,
+                place,
+                uid,
+                reminder,
+            })
         })
         .filter(|seen| seen.place.last >= from && seen.place.first <= to)
         .collect())
@@ -337,6 +372,10 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewFeed, now: &Now) -> Resul
     if !email.is_empty() {
         fields.push(("email", json!(email)));
     }
+    if let Some(minutes) = new.reminder {
+        reminders::check(minutes)?;
+        fields.push(("reminder_minutes", json!(minutes)));
+    }
     writer.set(TABLE, &id, &fields)?;
     Ok(id)
 }
@@ -349,6 +388,7 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &FeedEdit) -> Resu
         space_id: current_space,
         url: current_url,
         email: current_email,
+        reminder: current_reminder,
     } = load(writer.tx(), id)?;
     let name = clean_name(&edit.name)?;
     let email = clean_email(&edit.email)?;
@@ -377,6 +417,12 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &FeedEdit) -> Resu
     }
     if email != current_email {
         fields.push(("email", json!(email)));
+    }
+    if edit.reminder != current_reminder {
+        if let Some(minutes) = edit.reminder {
+            reminders::check(minutes)?;
+        }
+        fields.push(("reminder_minutes", json!(edit.reminder)));
     }
     writer.set(TABLE, id, &fields)
 }
@@ -507,11 +553,13 @@ struct Stored {
     space_id: String,
     url: String,
     email: String,
+    reminder: Option<u32>,
 }
 
 fn load(conn: &Connection, id: &str) -> Result<Stored> {
     conn.query_row(
-        "SELECT name, space_id, url, email FROM feeds WHERE id = ?1 AND deleted_at IS NULL",
+        "SELECT name, space_id, url, email, reminder_minutes
+               FROM feeds WHERE id = ?1 AND deleted_at IS NULL",
         params![id],
         |row| {
             Ok(Stored {
@@ -519,6 +567,7 @@ fn load(conn: &Connection, id: &str) -> Result<Stored> {
                 space_id: row.get(1)?,
                 url: row.get(2)?,
                 email: row.get(3)?,
+                reminder: row.get(4)?,
             })
         },
     )

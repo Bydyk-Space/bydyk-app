@@ -67,12 +67,21 @@ export const commands = {
 	createTask: (task: NewTask, options?: InvokeOptions) => typedError<Task, CommandError>(__TAURI_INVOKE("create_task", { task }, options)),
 	/** Saves the task editor's form. Only fields that changed are written. */
 	updateTask: (id: string, edit: TaskEdit, options?: InvokeOptions) => typedError<Task, CommandError>(__TAURI_INVOKE("update_task", { id, edit }, options)),
-	setTaskCompleted: (id: string, completed: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_task_completed", { id, completed }, options)),
+	/**
+	 * Marks a task done or not done. `day` (`YYYY-MM-DD`) says which day of a
+	 * repeating task; without one it is today.
+	 */
+	setTaskCompleted: (id: string, completed: boolean, day: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_task_completed", { id, completed, day }, options)),
 	/**
 	 * Moves a task to another day (`YYYY-MM-DD`) keeping its time, or clears
 	 * the due date when `date` is `null`.
 	 */
 	rescheduleTask: (id: string, date: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("reschedule_task", { id, date }, options)),
+	/**
+	 * Moves the time to work on a task to another day (`YYYY-MM-DD`), keeping
+	 * the time of day.
+	 */
+	replanTask: (id: string, date: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("replan_task", { id, date }, options)),
 	/** Moves a task to sit just before `before` in its space, or to the end when it is `null`. */
 	moveTask: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_task", { id, before }, options)),
 	/** Moves a task to the Trash. */
@@ -132,6 +141,34 @@ export const commands = {
 	 * when it has no start date of its own.
 	 */
 	setLeadDays: (days: number, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_lead_days", { days }, options)),
+	/**
+	 * Sets the time of day (`HH:MM`) a task or event without a time is
+	 * reminded about.
+	 */
+	setReminderTime: (time: string, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_reminder_time", { time }, options)),
+	/** Sets the reminders the editors offer to set in one go, as minutes before. */
+	setReminderPreset: (minutes: number[], options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_reminder_preset", { minutes }, options)),
+	/**
+	 * Sets whether closing the window leaves Daybook running in the tray or
+	 * menu bar, so reminders keep coming.
+	 */
+	setKeepRunning: (keepRunning: boolean, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_keep_running", { keepRunning }, options)),
+	/**
+	 * Whether Daybook starts when the user logs in. `null` where that cannot be
+	 * set: a development build, which must not register itself with the system.
+	 */
+	startAtLogin: (options?: InvokeOptions) => typedError<boolean | null, CommandError>(__TAURI_INVOKE("start_at_login", undefined, options)),
+	/**
+	 * Makes Daybook start, or stop starting, when the user logs in. The system
+	 * keeps this, not the database. Returns the setting as it now is.
+	 */
+	setStartAtLogin: (enabled: boolean, options?: InvokeOptions) => typedError<boolean | null, CommandError>(__TAURI_INVOKE("set_start_at_login", { enabled }, options)),
+	/**
+	 * The reminders that came due while Daybook was not running and have not
+	 * been dismissed, oldest first.
+	 */
+	missedReminders: (options?: InvokeOptions) => typedError<Reminder[], CommandError>(__TAURI_INVOKE("missed_reminders", undefined, options)),
+	dismissMissedReminders: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("dismiss_missed_reminders", undefined, options)),
 	/** Sets the time zone offered for a task's or event's time, or clears it with `null`. */
 	setDefaultZone: (zone: string | null, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_default_zone", { zone }, options)),
 };
@@ -226,8 +263,23 @@ export type Due = {
 
 /**  One line of a day. */
 export type Entry = 
-/**  A task on the day it is due, or on today while it is being worked on. */
+/**
+ *  A task on the day it is due, on the day set to work on it, or on
+ *  today while it is being worked on.
+ */
 { kind: "task"; task: Task; 
+/**
+ *  The task is here because this is the day set to work on it, at
+ *  that time if it has one. When it is due the same day, this is its
+ *  only entry there.
+ */
+planned: boolean; 
+/**
+ *  For a repeating task: the day (`YYYY-MM-DD`) this entry is, to
+ *  tick it off by. The task's `completed` and `overdue` are then
+ *  about this day.
+ */
+occurrence?: string | null; 
 /**
  *  The task is here because today is in its working window (from
  *  its start date up to its deadline) or because it is overdue; the
@@ -243,12 +295,18 @@ days: number;
 /**  `HH:MM` if the event starts on this day at a set time. */
 starts?: string | null; 
 /**  `HH:MM` if the event ends on this day at a set time. */
-ends?: string | null } | 
+ends?: string | null; 
+/**
+ *  For an event of several days: its place from the top, from 0,
+ *  the same on each of its days in a week. A day that has an entry
+ *  in a lane but none in the lanes before it leaves those empty.
+ */
+lane?: number | null } | 
 /**
  *  An event from a calendar feed on one of the days it covers. The other
  *  fields mean what they do for [`Entry::Event`].
  */
-{ kind: "external"; event: ExternalEvent; day: number; days: number; starts?: string | null; ends?: string | null };
+{ kind: "external"; event: ExternalEvent; day: number; days: number; starts?: string | null; ends?: string | null; lane?: number | null };
 
 export type ErrorCode = "locked" | "alreadySetUp" | "invalidRecoveryCode" | 
 /**  A valid recovery code or key, but for a different database. */
@@ -278,6 +336,13 @@ export type Event = {
 	taskCount: number,
 	/**  The event is over. */
 	past: boolean,
+	/**  Minutes before it starts that a reminder is given, longest first. */
+	reminders: number[],
+	/**
+	 *  When a conference's call for proposals closes. Tasks that belong to
+	 *  the event can be due then; only meaningful for a conference.
+	 */
+	cfp?: Due | null,
 };
 
 /**
@@ -292,6 +357,12 @@ export type EventEdit = {
 	when: When,
 	eventType: EventType,
 	conferenceStatus: ConferenceStatus,
+	reminders: number[],
+	/**
+	 *  When a conference's call for proposals closes. Changing it moves the
+	 *  tasks that are due at the deadline.
+	 */
+	cfp?: Due | null,
 };
 
 /**  What sort of event it is. */
@@ -343,6 +414,11 @@ export type Feed = {
 	 *  otherwise, and the calendar's owner is worked out from the feed.
 	 */
 	email: string,
+	/**
+	 *  Minutes before each of its events starts that a reminder is given;
+	 *  `None` for no reminders.
+	 */
+	reminder?: number | null,
 };
 
 /**  What can be changed about a subscription. */
@@ -356,7 +432,17 @@ export type FeedEdit = {
 	 *  shows in the events once the feed is next fetched.
 	 */
 	email: string,
+	/**
+	 *  Minutes before each of its events starts that a reminder is given;
+	 *  `None` for no reminders.
+	 */
+	reminder?: number | null,
 };
+
+/**  What a reminder is about. */
+export type Kind = "task" | "event" | 
+/**  An event from a calendar feed. */
+"external";
 
 /**  A due date converted to the user's current time zone. */
 export type LocalDue = {
@@ -388,6 +474,10 @@ export type NewEvent = {
 	/**  Plain text. */
 	notes?: string | null,
 	eventType: EventType,
+	/**  Minutes before it starts that a reminder is given. */
+	reminders: number[],
+	/**  When a conference's call for proposals closes. */
+	cfp?: Due | null,
 };
 
 /**  What is needed to subscribe to a feed. */
@@ -403,6 +493,8 @@ export type NewFeed = {
 	 *  invitations. Left empty, the calendar's owner is worked out.
 	 */
 	email?: string | null,
+	/**  Minutes before each of its events starts that a reminder is given. */
+	reminder?: number | null,
 };
 
 /**  What is needed to add a task. */
@@ -417,10 +509,42 @@ export type NewTask = {
 	 *  set number of days before the deadline (see `Settings::lead_days`).
 	 */
 	startDate?: string | null,
+	/**  When the user means to work on it. */
+	work?: Due | null,
+	/**  Repeat from the day in `work`; needs one. */
+	repeat?: Repeat | null,
 	/**  Plain text. */
 	notes?: string | null,
 	/**  The event this task belongs to. */
 	eventId?: string | null,
+	/**
+	 *  Minutes before the time to work on it, or without one before it is
+	 *  due, that a reminder is given.
+	 */
+	reminders: number[],
+	/**
+	 *  Make it due at the CFP deadline of the conference it belongs to;
+	 *  `due` is then not used.
+	 */
+	dueAtCfp: boolean,
+};
+
+/**  A reminder that has come due. */
+export type Reminder = {
+	kind: Kind,
+	/**  The task or event. For a feed's event, the feed. */
+	itemId: string,
+	spaceId: string,
+	title: string,
+	/**
+	 *  When the task is due or the event starts, in the user's zone. Without
+	 *  a time for an item that has none.
+	 */
+	local: LocalDue,
+	/**  A line saying when, ready to show: "Due today at 15:00". */
+	summary: string,
+	/**  It came due while Daybook was not running. */
+	missed: boolean,
 };
 
 /**  What a deleted space took with it. */
@@ -429,6 +553,13 @@ export type Removed = {
 	events: number,
 	feeds: number,
 };
+
+/**  On which days a repeating task is worked on. */
+export type Repeat = 
+/**  Every day. */
+"daily" | 
+/**  Monday to Friday. */
+"weekdays";
 
 /**  The user's answer to an invitation. */
 export type Response = "accepted" | "declined" | "tentative" | 
@@ -445,6 +576,18 @@ export type Settings = {
 	 *  own begins to show on today.
 	 */
 	leadDays: number,
+	/**
+	 *  `HH:MM`: the time of day a task or event without a time is reminded
+	 *  about; its reminders are counted back from there.
+	 */
+	reminderTime: string,
+	/**
+	 *  The reminders the editors offer to set in one go, as minutes before,
+	 *  longest first. Empty when the user wants no such shortcut.
+	 */
+	reminderPreset: number[],
+	/**  Closing the window leaves Daybook running, so reminders keep coming. */
+	keepRunning: boolean,
 	/**
 	 *  IANA zone name offered for a task's or event's time when one is first set.
 	 *  `None` leaves the zone empty, so the time follows the user.
@@ -496,14 +639,43 @@ export type Task = {
 	 *  set number of days before the deadline (see `Settings::lead_days`).
 	 */
 	startDate?: string | null,
+	/**
+	 *  When the user means to work on it, as it was entered: a day, with or
+	 *  without a time. Apart from the due date and the start date.
+	 */
+	work?: Due | null,
+	/**  That day and time in the user's current time zone. */
+	localWork?: LocalDue | null,
+	/**
+	 *  Set for a task that repeats from the day in `work`, at that time;
+	 *  `due`, if set, is then its last day.
+	 */
+	repeat?: Repeat | null,
+	/**
+	 *  Done. For a repeating task: done on the latest of its days so far;
+	 *  in the calendar, done on the day it is shown on.
+	 */
 	completed: boolean,
-	/**  Open and past its due date or time. */
+	/**
+	 *  Open and past its due date or time. For a repeating task in the
+	 *  calendar: not done on a day that has passed.
+	 */
 	overdue: boolean,
 	/**  Open and not yet at its start date. */
 	deferred: boolean,
 	/**  The event this task belongs to, if any. */
 	eventId?: string | null,
 	eventTitle?: string | null,
+	/**
+	 *  Minutes before the time to work on it, or without one before it is
+	 *  due, that a reminder is given; longest first.
+	 */
+	reminders: number[],
+	/**
+	 *  It is due at the CFP deadline of the conference it belongs to; `due`
+	 *  is that deadline and moves with it.
+	 */
+	dueAtCfp: boolean,
 };
 
 /**
@@ -516,7 +688,17 @@ export type TaskEdit = {
 	spaceId: string,
 	due?: Due | null,
 	startDate?: string | null,
+	/**  When the user means to work on it. */
+	work?: Due | null,
+	/**  Repeat from the day in `work`; needs one. */
+	repeat?: Repeat | null,
 	eventId?: string | null,
+	reminders: number[],
+	/**
+	 *  Make it due at the CFP deadline of the conference it belongs to;
+	 *  `due` is then not used.
+	 */
+	dueAtCfp: boolean,
 };
 
 /**  How large everything in the window is drawn. */

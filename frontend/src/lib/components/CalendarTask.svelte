@@ -9,8 +9,10 @@
   import { openTaskMenu } from "#lib/menu.svelte.ts";
   import { Checkbox } from "./ui/checkbox/index.ts";
 
-  // A task in the calendar: on its due day, where it can be dragged to
-  // another day, or (`working`) carried on today while it is being worked on
+  // A task in the calendar: on its due day or (`planned`) on the day set to
+  // work on it, where it can be dragged to another day, or (`working`)
+  // on each of its days if it repeats (`occurrence`), where the dot ticks
+  // off that day alone, or carried on today while it is being worked on
   // or overdue, where it says when it is due. A dot in the space's color
   // marks it, hollow while open and filled once done, when the title is
   // crossed out too. As a card (week view) the dot ticks it off in place and
@@ -19,12 +21,18 @@
   let {
     task,
     variant,
+    planned = false,
+    occurrence = null,
     working = false,
     today = "",
     faded = false,
   }: {
     task: Task;
     variant: "card" | "chip";
+    /** On the day set to work on it, at that time; its deadline may be another day. */
+    planned?: boolean;
+    /** `YYYY-MM-DD`: the day of a repeating task this is; done and missed are about it. */
+    occurrence?: string | null;
     /** On today as work in hand; its deadline is another day. */
     working?: boolean;
     /** `YYYY-MM-DD`, to word the deadline of a task carried on today. */
@@ -34,25 +42,61 @@
   } = $props();
 
   let spaceName = $derived(app.spaces.find((space) => space.id === task.spaceId)?.name ?? "");
-  let time = $derived(task.localDue?.time ? clock(task.localDue.time) : null);
-  /** "Due: Fri, Dec 18" or "Overdue: 3 days", for a task carried on today. */
+  // On the day set to work on it, the time is the one to work at.
+  let at = $derived(planned ? task.localWork?.time : task.localDue?.time);
+  let time = $derived(at ? clock(at) : null);
+  /** "Due: Fri, Dec 18", said where the task sits at the time to work on it. */
+  let dueNote = $derived.by(() => {
+    const due = task.localDue;
+    // The due date of a repeating task is only its last day.
+    if (!planned || !due || occurrence) return null;
+    const day = due.date === task.localWork?.date ? null : shortDate(due.date, today);
+    const parts = [day, due.time ? clock(due.time) : null].filter((part) => part);
+    return parts.length > 0 ? `Due: ${parts.join(", ")}` : null;
+  });
+  /** Days from today to the due date of a task carried on today; negative once overdue. */
+  let daysLeft = $derived.by(() => {
+    const due = task.localDue?.date;
+    return working && due && today ? daysBetween(today, due) : null;
+  });
+  const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
+  /** "Due: 3 days" or "Overdue: 3 days", for a task carried on today. */
   let deadline = $derived.by(() => {
     const due = task.localDue?.date;
-    if (!working || !due || !today) return null;
-    const late = daysBetween(due, today);
-    if (late > 0 && !task.completed) return `Overdue: ${late} ${late === 1 ? "day" : "days"}`;
-    return `Due: ${shortDate(due, today)}`;
+    if (daysLeft === null || !due) return null;
+    // Done, there is no time left to count: say when it was due.
+    if (task.completed) return `Due: ${shortDate(due, today)}`;
+    return daysLeft < 0 ? `Overdue: ${days(-daysLeft)}` : `Due: ${days(daysLeft)}`;
+  });
+  // The nearer the deadline, the warmer the line: red with a day to go or
+  // overdue, orange within three days, yellow within five, gray beyond.
+  let urgency = $derived.by(() => {
+    if (daysLeft === null || task.completed || daysLeft > 5) return "text-muted-foreground";
+    if (daysLeft <= 1) return "text-destructive";
+    if (daysLeft <= 3) return "text-orange-600 dark:text-orange-400";
+    return "text-yellow-600 dark:text-yellow-400";
   });
   // What a card says above the title: the time or the deadline, and the
   // event it belongs to.
-  let detail = $derived([deadline ?? time, task.eventTitle].filter((part) => part).join(" · "));
-  let tooltip = $derived([task.title, deadline, spaceName].filter((part) => part).join(" · "));
-  let late = $derived(deadline?.startsWith("Overdue") ?? false);
+  let detail = $derived(
+    [deadline ?? time, dueNote, task.eventTitle].filter((part) => part).join(" · "),
+  );
+  let repeats = $derived(
+    task.repeat === "daily" ? "Every day" : task.repeat === "weekdays" ? "Weekdays" : null,
+  );
+  let tooltip = $derived(
+    [task.title, repeats, deadline, dueNote, spaceName].filter((part) => part).join(" · "),
+  );
   let color = $derived(spaceTone(task.spaceId));
-  let draggable = $derived(!task.completed && !working);
+  // Due at a conference's CFP deadline, it is the deadline that is moved, not the task.
+  // The day to work on it is the task's own and can always be moved.
+  // A repeating task has no one day to move.
+  let draggable = $derived(
+    !task.completed && !working && !occurrence && (planned || !task.dueAtCfp),
+  );
 
   function toggle() {
-    void (task.completed ? reopenTask(task) : completeTask(task));
+    void (task.completed ? reopenTask(task, occurrence) : completeTask(task, occurrence));
   }
 
   function edit() {
@@ -61,6 +105,7 @@
 
   function dragStart(event: DragEvent) {
     drag.taskId = task.id;
+    drag.planned = planned;
     event.dataTransfer?.setData("text/plain", task.title);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
   }
@@ -72,7 +117,7 @@
     {draggable}
     ondragstart={dragStart}
     ondragend={() => (drag.taskId = null)}
-    oncontextmenu={(event) => openTaskMenu(event, task)}
+    oncontextmenu={(event) => openTaskMenu(event, task, occurrence)}
   >
     <!-- The size of the dot on an event, with room around it to hit. Level
          with the first line, which is smaller when it is the time or deadline. -->
@@ -95,11 +140,7 @@
     >
       {#if detail}
         <span
-          class={[
-            "block truncate text-xs tabular-nums",
-            task.completed && "line-through",
-            late ? "text-destructive" : "text-muted-foreground",
-          ]}
+          class={["block truncate text-xs tabular-nums", task.completed && "line-through", urgency]}
         >
           {detail}
         </span>
@@ -131,7 +172,7 @@
       ondragstart={dragStart}
       ondragend={() => (drag.taskId = null)}
       onclick={edit}
-      oncontextmenu={(event) => openTaskMenu(event, task)}
+      oncontextmenu={(event) => openTaskMenu(event, task, occurrence)}
     >
       <span
         class="size-2 shrink-0 self-center rounded-full border-[1.5px]"

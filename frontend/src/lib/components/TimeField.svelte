@@ -10,12 +10,15 @@
     value = $bindable(""),
     label,
     required = false,
+    onchange,
   }: {
     /** `HH:MM` in 24-hour form, or "" for none, whatever form is shown. */
     value: string;
     label: string;
     /** The time cannot be cleared. */
     required?: boolean;
+    /** Called with the new value when the user picks one. */
+    onchange?: (value: string) => void;
   } = $props();
 
   const NONE = "";
@@ -32,8 +35,13 @@
   let hour = $derived(value.slice(0, 2));
   let minute = $derived(value.slice(3, 5));
 
+  function set(picked: string) {
+    value = picked;
+    onchange?.(picked);
+  }
+
   function setHour(picked: string) {
-    value = picked === NONE ? "" : `${picked}:${minute || "00"}`;
+    set(picked === NONE ? "" : `${picked}:${minute || "00"}`);
   }
 </script>
 
@@ -55,7 +63,7 @@
     aria-label="Minute"
     value={minute}
     disabled={value === ""}
-    onchange={(event) => (value = `${hour}:${event.currentTarget.value}`)}
+    onchange={(event) => set(`${hour}:${event.currentTarget.value}`)}
   >
     {#if value === ""}
       <NativeSelect.Option value={NONE}>--</NativeSelect.Option>
@@ -71,7 +79,7 @@
       class="text-muted-foreground"
       aria-label={`Clear ${label.toLowerCase()}`}
       title="Clear"
-      onclick={() => (value = "")}
+      onclick={() => set("")}
     >
       <XIcon />
     </Button>

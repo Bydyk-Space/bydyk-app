@@ -50,9 +50,15 @@ pub const SYNCED_TABLES: &[TableSpec] = &[
             "due_time",
             "due_zone",
             "start_date",
+            "work_date",
+            "work_time",
+            "work_zone",
+            "repeat",
             "completed_at",
             "position",
             "event_id",
+            "reminders",
+            "due_at_cfp",
             "created_at",
             "deleted_at",
             "deletion_id",
@@ -66,6 +72,7 @@ pub const SYNCED_TABLES: &[TableSpec] = &[
             "name",
             "url",
             "email",
+            "reminder_minutes",
             "created_at",
             "deleted_at",
             "deletion_id",
@@ -86,11 +93,19 @@ pub const SYNCED_TABLES: &[TableSpec] = &[
             "zone",
             "event_type",
             "conference_status",
+            "reminders",
+            "cfp_date",
+            "cfp_time",
+            "cfp_zone",
             "created_at",
             "deleted_at",
             "deletion_id",
             "purged_at",
         ],
+    },
+    TableSpec {
+        name: "task_days",
+        columns: &["task_id", "day", "done"],
     },
 ];
 
@@ -342,6 +357,85 @@ mod tests {
                 .optional()
                 .expect("query")
         }
+    }
+
+    /// The rule that keeps upgrades from ever needing the user: in a synced
+    /// table nothing but the id is required by the database. A row can exist
+    /// with any of its fields missing (sync fills it in one field at a
+    /// time), and a migration can add a column without asking for a value.
+    /// What a task or an event must have is checked by the engine when it is
+    /// written, not by the schema.
+    #[test]
+    fn nothing_but_the_id_is_required_by_the_schema_of_a_synced_table() {
+        let db = crate::testing::TestDb::new();
+        for table in SYNCED_TABLES {
+            let mut statement = db
+                .conn
+                .prepare(&format!("PRAGMA table_info({})", table.name))
+                .expect("prepare");
+            let columns = statement
+                .query_map([], |row| {
+                    let name: String = row.get(1)?;
+                    let not_null: bool = row.get(3)?;
+                    let default: Option<String> = row.get(4)?;
+                    Ok((name, not_null, default))
+                })
+                .expect("query")
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .expect("columns");
+            assert!(!columns.is_empty(), "{} does not exist", table.name);
+
+            for (name, not_null, default) in &columns {
+                if name == "id" {
+                    continue;
+                }
+                assert!(
+                    !not_null || default.is_some(),
+                    "{}.{name} is required and has no default",
+                    table.name
+                );
+                assert!(
+                    table.columns.contains(&name.as_str()),
+                    "{}.{name} is not registered for sync",
+                    table.name
+                );
+            }
+            for registered in table.columns {
+                assert!(
+                    columns.iter().any(|(name, ..)| name == registered),
+                    "{}.{registered} is registered but not in the schema",
+                    table.name
+                );
+            }
+        }
+    }
+
+    /// The other half of the rule: a row that has only its id, as one
+    /// half-arrived from another device would, breaks no list.
+    #[test]
+    fn a_row_with_only_its_id_breaks_nothing() {
+        let db = crate::testing::TestDb::new();
+        for table in SYNCED_TABLES {
+            db.conn
+                .execute(
+                    &format!("INSERT INTO {} (id) VALUES ('bare')", table.name),
+                    [],
+                )
+                .expect("a row with only an id");
+        }
+        let now = crate::dates::Now::system();
+        crate::spaces::list(&db.conn).expect("spaces");
+        crate::tasks::in_space(&db.conn, crate::ids::INBOX_SPACE_ID, true, &now).expect("tasks");
+        crate::events::list(&db.conn, &now).expect("events");
+        crate::feeds::list(&db.conn, &now).expect("feeds");
+        crate::trash::list(&db.conn, &now).expect("trash");
+        crate::reminders::take(&db.conn, &now).expect("reminders");
+        let shown = crate::agenda::Shown {
+            hidden_spaces: &[],
+            lead_days: 7,
+        };
+        let today = now.today().to_string();
+        crate::agenda::calendar(&db.conn, &shown, &today, &today, &now).expect("calendar");
     }
 
     #[test]

@@ -42,6 +42,18 @@ impl CommandError {
     }
 }
 
+impl CommandError {
+    /// Something outside the engine went wrong; logged like the engine's own.
+    pub(crate) fn internal(message: impl Into<String>) -> Self {
+        let message = message.into();
+        log::error!("command failed: {message}");
+        Self {
+            code: ErrorCode::Internal,
+            message,
+        }
+    }
+}
+
 impl From<Error> for CommandError {
     fn from(error: Error) -> Self {
         let code = match &error {

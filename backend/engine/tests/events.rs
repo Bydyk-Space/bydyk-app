@@ -94,6 +94,8 @@ fn edit_of(event: &Event) -> EventEdit {
         when: event.when.clone(),
         event_type: event.event_type,
         conference_status: event.conference_status,
+        reminders: event.reminders.clone(),
+        cfp: event.cfp.clone(),
     }
 }
 
@@ -106,9 +108,16 @@ fn lines(days: &[Day], date: &str) -> Vec<String> {
         .entries
         .iter()
         .map(|entry| match entry {
-            Entry::Task { task, working } => {
+            Entry::Task {
+                task,
+                planned,
+                working,
+                ..
+            } => {
                 if *working {
                     format!("{} (working)", task.title)
+                } else if *planned {
+                    format!("{} (planned)", task.title)
                 } else {
                     task.title.clone()
                 }
@@ -119,6 +128,7 @@ fn lines(days: &[Day], date: &str) -> Vec<String> {
                 days,
                 starts,
                 ends,
+                ..
             } => {
                 let mut parts = vec![event.title.clone()];
                 if *days > 1 {
@@ -129,6 +139,20 @@ fn lines(days: &[Day], date: &str) -> Vec<String> {
                 parts.join(" ")
             }
             Entry::External { event, .. } => format!("external: {}", event.title),
+        })
+        .collect()
+}
+
+/// The events of several days on a day, each with its lane.
+fn lanes<'a>(days: &'a [Day], date: &str) -> Vec<(&'a str, u32)> {
+    days.iter()
+        .find(|day| day.date == date)
+        .expect("the day is in the list")
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Event { event, lane, .. } => lane.map(|lane| (event.title.as_str(), lane)),
+            _ => None,
         })
         .collect()
 }
@@ -159,6 +183,8 @@ fn an_event_is_created_with_every_field_and_read_back() {
             location: Some(" Room 4 ".into()),
             notes: Some("Bring the roadmap.".into()),
             event_type: EventType::Meeting,
+            reminders: vec![15],
+            cfp: None,
         })
         .expect("create");
 
@@ -292,12 +318,75 @@ fn a_multi_day_event_shows_under_each_of_its_days() {
         lines(&days, "2026-12-16"),
         ["RustConf (2/3)", "Retreat (1/3) from 18:00"]
     );
+    // Each keeps its place from the top on all of its days, so the days of
+    // one event line up: RustConf came first and holds the first lane.
     assert_eq!(
         lines(&days, "2026-12-17"),
-        ["Retreat (2/3)", "RustConf (3/3)"]
+        ["RustConf (3/3)", "Retreat (2/3)"]
     );
     assert_eq!(lines(&days, "2026-12-18"), ["Retreat (3/3) to 12:00"]);
     assert_eq!(lines(&days, "2026-12-19"), NOTHING);
+    assert_eq!(lanes(&days, "2026-12-15"), [("RustConf", 0)]);
+    assert_eq!(
+        lanes(&days, "2026-12-16"),
+        [("RustConf", 0), ("Retreat", 1)]
+    );
+    assert_eq!(
+        lanes(&days, "2026-12-17"),
+        [("RustConf", 0), ("Retreat", 1)]
+    );
+    // On Friday the first lane is empty above it; Retreat stays in the second.
+    assert_eq!(lanes(&days, "2026-12-18"), [("Retreat", 1)]);
+}
+
+#[test]
+fn events_of_several_days_come_first_and_a_freed_lane_is_used_again() {
+    let (_dir, mut vault) = vault();
+    add_event(
+        &mut vault,
+        "Offsite",
+        None,
+        when("2026-12-14", "2026-12-15"),
+    );
+    add_event(
+        &mut vault,
+        "Conference",
+        None,
+        when("2026-12-14", "2026-12-18"),
+    );
+    add_event(
+        &mut vault,
+        "Workshop",
+        None,
+        when("2026-12-17", "2026-12-18"),
+    );
+    add_event(
+        &mut vault,
+        "Birthday",
+        None,
+        when("2026-12-17", "2026-12-17"),
+    );
+    // Runs over the weekend into the next week, where lanes start afresh.
+    add_event(&mut vault, "Trip", None, when("2026-12-19", "2026-12-22"));
+
+    let days = around_now(&vault);
+    // The longer of two that start together chooses first.
+    assert_eq!(
+        lanes(&days, "2026-12-14"),
+        [("Conference", 0), ("Offsite", 1)]
+    );
+    // Offsite is over, so Workshop takes its lane; a one-day event has none
+    // and comes after those that do, whatever its title.
+    assert_eq!(
+        lines(&days, "2026-12-17"),
+        ["Conference (4/5)", "Workshop (1/2)", "Birthday"]
+    );
+    assert_eq!(
+        lanes(&days, "2026-12-17"),
+        [("Conference", 0), ("Workshop", 1)]
+    );
+    assert_eq!(lanes(&days, "2026-12-19"), [("Trip", 0)]);
+    assert_eq!(lanes(&days, "2026-12-21"), [("Trip", 0)]);
 }
 
 #[test]
@@ -409,7 +498,9 @@ fn the_calendar_covers_the_days_asked_for_with_completed_tasks() {
     add_event(&mut vault, "Trip", None, when("2026-11-29", "2026-12-02"));
     add_task(&mut vault, "open", Some("2026-12-03"), None);
     let done = add_task(&mut vault, "done", Some("2026-12-03"), None);
-    vault.set_task_completed(&done.id, true).expect("complete");
+    vault
+        .set_task_completed(&done.id, true, None)
+        .expect("complete");
     vault
         .create_task(&NewTask {
             title: "deferred".into(),
@@ -497,6 +588,8 @@ fn editing_changes_every_field() {
                 when: when("2026-12-16", "2026-12-18"),
                 event_type: EventType::Conference,
                 conference_status: ConferenceStatus::Submitted,
+                reminders: Vec::new(),
+                cfp: None,
             },
         )
         .expect("update");
@@ -538,7 +631,9 @@ fn the_conference_status_is_set_by_hand_and_only_on_a_conference() {
         Some("2026-12-15"),
         Some(&conference.id),
     );
-    vault.set_task_completed(&cfp.id, true).expect("complete");
+    vault
+        .set_task_completed(&cfp.id, true, None)
+        .expect("complete");
     assert_eq!(
         vault
             .event(&conference.id)
@@ -608,7 +703,7 @@ fn tasks_link_to_an_event_and_are_listed_with_it() {
 
     // Dated ones by date, then undated; completed ones last.
     vault
-        .set_task_completed(&slides.id, true)
+        .set_task_completed(&slides.id, true, None)
         .expect("complete");
     assert_eq!(
         titles(&vault.event_tasks(&conference.id).expect("tasks")),
@@ -626,7 +721,11 @@ fn tasks_link_to_an_event_and_are_listed_with_it() {
         space_id: task.space_id.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
+        work: task.work.clone(),
+        repeat: task.repeat,
         event_id: event_id.map(Into::into),
+        reminders: task.reminders.clone(),
+        due_at_cfp: task.due_at_cfp,
     };
     let linked = vault
         .update_task(&unrelated.id, &edit(&unrelated, Some(&conference.id)))
@@ -661,7 +760,9 @@ fn deleting_an_event_takes_its_tasks_and_restoring_brings_back_exactly_those() {
         Some(&conference.id),
     );
     let done = add_task(&mut vault, "Book hotel", None, Some(&conference.id));
-    vault.set_task_completed(&done.id, true).expect("complete");
+    vault
+        .set_task_completed(&done.id, true, None)
+        .expect("complete");
     let earlier = add_task(&mut vault, "Deleted earlier", None, Some(&conference.id));
     vault.delete_task(&earlier.id).expect("delete one first");
     add_task(&mut vault, "Unrelated", Some("2026-12-15"), None);
@@ -832,5 +933,178 @@ fn a_deleted_event_is_erased_after_thirty_days() {
     assert!(matches!(
         vault.restore_event(&event.id),
         Err(Error::NotFound("event"))
+    ));
+}
+
+fn task_edit_of(task: &Task) -> TaskEdit {
+    TaskEdit {
+        title: task.title.clone(),
+        notes: task.notes.clone(),
+        space_id: task.space_id.clone(),
+        due: task.due.clone(),
+        start_date: task.start_date.clone(),
+        work: task.work.clone(),
+        repeat: task.repeat,
+        event_id: task.event_id.clone(),
+        reminders: task.reminders.clone(),
+        due_at_cfp: task.due_at_cfp,
+    }
+}
+
+/// A CFP that closes at the end of a day "anywhere on Earth" (UTC-12).
+fn cfp(date: &str) -> Due {
+    Due {
+        date: date.into(),
+        time: Some("23:59".into()),
+        zone: Some("Etc/GMT+12".into()),
+    }
+}
+
+#[test]
+fn a_task_due_at_the_cfp_deadline_moves_with_it() {
+    let (_dir, mut vault) = vault();
+    let conference = vault
+        .create_event(&NewEvent {
+            title: "RustConf".into(),
+            when: when("2027-03-10", "2027-03-12"),
+            event_type: EventType::Conference,
+            cfp: Some(cfp("2026-12-20")),
+            ..NewEvent::default()
+        })
+        .expect("create event");
+    assert_eq!(conference.cfp, Some(cfp("2026-12-20")));
+
+    // Due at the deadline, the task takes it whatever date it was given.
+    let submit = vault
+        .create_task(&NewTask {
+            title: "Submit talk".into(),
+            due: Some(Due {
+                date: "2026-12-01".into(),
+                time: None,
+                zone: None,
+            }),
+            event_id: Some(conference.id.clone()),
+            reminders: vec![1440],
+            due_at_cfp: true,
+            ..NewTask::default()
+        })
+        .expect("create task");
+    assert!(submit.due_at_cfp);
+    assert_eq!(submit.due, Some(cfp("2026-12-20")));
+    // The end of 20 December anywhere on Earth is the next afternoon in Kyiv.
+    let local = submit.local_due.as_ref().expect("local");
+    assert_eq!(
+        (local.date.as_str(), local.time.as_deref()),
+        ("2026-12-21", Some("13:59"))
+    );
+    let travel = add_task(
+        &mut vault,
+        "Book travel",
+        Some("2026-12-22"),
+        Some(&conference.id),
+    );
+    assert!(!travel.due_at_cfp);
+
+    // The deadline is extended by a week: the task that follows it moves,
+    // the one with a date of its own stays.
+    let mut edit = edit_of(&conference);
+    edit.cfp = Some(cfp("2026-12-27"));
+    let extended = vault.update_event(&conference.id, &edit).expect("extend");
+    assert_eq!(extended.cfp, Some(cfp("2026-12-27")));
+    let submit = vault.task(&submit.id).expect("task");
+    assert_eq!(submit.due, Some(cfp("2026-12-27")));
+    assert!(submit.due_at_cfp);
+    assert_eq!(
+        vault.task(&travel.id).expect("task").due.expect("due").date,
+        "2026-12-22"
+    );
+    // Its reminder moved along: a day before the new deadline, not the old.
+    vault.set_now(Some(at("2026-12-20T14:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(vault.take_reminders().expect("take"), []);
+    vault.set_now(Some(at("2026-12-27T14:00:00+02:00[Europe/Kyiv]")));
+    let due = vault.take_reminders().expect("take");
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].title, "Submit talk");
+
+    // Saving the task again keeps it on the deadline, whatever the form says.
+    let mut form = task_edit_of(&submit);
+    form.due = None;
+    let saved = vault.update_task(&submit.id, &form).expect("save");
+    assert_eq!(saved.due, Some(cfp("2026-12-27")));
+
+    // Moved to a day of its own, it stops following.
+    vault
+        .reschedule_task(&submit.id, Some("2026-12-24"))
+        .expect("reschedule");
+    let moved = vault.task(&submit.id).expect("task");
+    assert!(!moved.due_at_cfp);
+    assert_eq!(moved.due.expect("due").date, "2026-12-24");
+}
+
+#[test]
+fn removing_the_cfp_deadline_leaves_its_tasks_with_the_date_they_had() {
+    let (_dir, mut vault) = vault();
+    let conference = vault
+        .create_event(&NewEvent {
+            title: "RustConf".into(),
+            when: when("2027-03-10", "2027-03-12"),
+            event_type: EventType::Conference,
+            cfp: Some(cfp("2026-12-20")),
+            ..NewEvent::default()
+        })
+        .expect("create event");
+    let submit = add_task(&mut vault, "Submit talk", None, Some(&conference.id));
+    let mut form = task_edit_of(&submit);
+    form.due_at_cfp = true;
+    let submit = vault.update_task(&submit.id, &form).expect("follow");
+    assert_eq!(submit.due, Some(cfp("2026-12-20")));
+
+    let mut edit = edit_of(&conference);
+    edit.cfp = None;
+    assert_eq!(
+        vault
+            .update_event(&conference.id, &edit)
+            .expect("remove")
+            .cfp,
+        None
+    );
+    let kept = vault.task(&submit.id).expect("task");
+    assert!(!kept.due_at_cfp);
+    assert_eq!(kept.due, Some(cfp("2026-12-20")));
+}
+
+#[test]
+fn only_a_task_of_an_event_with_a_cfp_deadline_can_be_due_at_it() {
+    let (_dir, mut vault) = vault();
+    let meeting = add_event(
+        &mut vault,
+        "Planning",
+        None,
+        when("2026-12-16", "2026-12-16"),
+    );
+    let following = |event_id: Option<&str>| NewTask {
+        title: "Submit talk".into(),
+        event_id: event_id.map(Into::into),
+        due_at_cfp: true,
+        ..NewTask::default()
+    };
+    assert!(matches!(
+        vault.create_task(&following(None)),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        vault.create_task(&following(Some(&meeting.id))),
+        Err(Error::Invalid(_))
+    ));
+    // A deadline that makes no sense is refused like a task's due date.
+    let mut edit = edit_of(&meeting);
+    edit.cfp = Some(Due {
+        date: "2026-12-20".into(),
+        time: None,
+        zone: Some("Etc/GMT+12".into()),
+    });
+    assert!(matches!(
+        vault.update_event(&meeting.id, &edit),
+        Err(Error::Invalid(_))
     ));
 }

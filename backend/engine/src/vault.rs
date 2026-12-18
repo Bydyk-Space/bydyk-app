@@ -27,6 +27,7 @@ use crate::hlc::{self, Clock};
 use crate::keyfile::{self, KdfParams, KeyFile};
 use crate::keys::RootKey;
 use crate::keystore::KeyStore;
+use crate::reminders::{self, Kind, Reminder};
 use crate::settings::{self, Settings, TextSize, Theme, TimeFormat, WeekStart};
 use crate::spaces::{self, Removed, Space};
 use crate::tasks::{self, NewTask, Task, TaskEdit};
@@ -341,22 +342,39 @@ impl Vault {
     pub fn create_task(&mut self, new: &NewTask) -> Result<Task> {
         let now = self.now();
         let id = self.write(|w| tasks::create(w, new, &now))?;
+        self.settle_reminders(Kind::Task, &id)?;
         self.task(&id)
     }
 
     pub fn update_task(&mut self, id: &str, edit: &TaskEdit) -> Result<Task> {
         self.write(|w| tasks::update(w, id, edit))?;
+        self.settle_reminders(Kind::Task, id)?;
         self.task(id)
     }
 
-    pub fn set_task_completed(&mut self, id: &str, completed: bool) -> Result<()> {
+    /// Marks a task done or not done; a repeating one for `day`
+    /// (`YYYY-MM-DD`), or for today without one.
+    pub fn set_task_completed(
+        &mut self,
+        id: &str,
+        completed: bool,
+        day: Option<&str>,
+    ) -> Result<()> {
         let now = self.now();
-        self.write(|w| tasks::set_completed(w, id, completed, &now))
+        self.write(|w| tasks::set_completed(w, id, completed, day, &now))?;
+        self.settle_reminders(Kind::Task, id)
     }
 
     /// Moves a task to another day (`YYYY-MM-DD`), or clears its due date.
     pub fn reschedule_task(&mut self, id: &str, date: Option<&str>) -> Result<()> {
-        self.write(|w| tasks::reschedule(w, id, date))
+        self.write(|w| tasks::reschedule(w, id, date))?;
+        self.settle_reminders(Kind::Task, id)
+    }
+
+    /// Moves the time to work on a task to another day (`YYYY-MM-DD`).
+    pub fn replan_task(&mut self, id: &str, date: &str) -> Result<()> {
+        self.write(|w| tasks::replan(w, id, date))?;
+        self.settle_reminders(Kind::Task, id)
     }
 
     /// Moves a task to sit just before `before` in its space, or to the end.
@@ -394,11 +412,17 @@ impl Vault {
     pub fn create_event(&mut self, new: &NewEvent) -> Result<Event> {
         let now = self.now();
         let id = self.write(|w| events::create(w, new, &now))?;
+        self.settle_reminders(Kind::Event, &id)?;
         self.event(&id)
     }
 
     pub fn update_event(&mut self, id: &str, edit: &EventEdit) -> Result<Event> {
-        self.write(|w| events::update(w, id, edit))?;
+        let moved = self.write(|w| events::update(w, id, edit))?;
+        self.settle_reminders(Kind::Event, id)?;
+        // Tasks that moved with the CFP deadline.
+        for task in &moved {
+            self.settle_reminders(Kind::Task, task)?;
+        }
         self.event(id)
     }
 
@@ -435,6 +459,7 @@ impl Vault {
 
     pub fn update_feed(&mut self, id: &str, edit: &FeedEdit) -> Result<Feed> {
         self.write(|w| feeds::update(w, id, edit))?;
+        self.settle_reminders(Kind::External, id)?;
         feeds::get(&self.opened()?.conn, id, &self.now())
     }
 
@@ -461,7 +486,13 @@ impl Vault {
         fetched: std::result::Result<&str, &str>,
     ) -> Result<()> {
         let now = self.now();
-        self.write(|w| feeds::record(w, id, fetched, &now))
+        // The events a feed brings the first time are not news that was missed.
+        let first = feeds::never_fetched(&self.opened()?.conn, id)?;
+        self.write(|w| feeds::record(w, id, fetched, &now))?;
+        if first {
+            self.settle_reminders(Kind::External, id)?;
+        }
+        Ok(())
     }
 
     // -------------------------------------------------------------- trash
@@ -518,6 +549,61 @@ impl Vault {
         let open = self.opened()?;
         settings::set_default_zone(&open.conn, zone)?;
         settings::load(&open.conn)
+    }
+
+    pub fn set_reminder_time(&mut self, time: &str) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_reminder_time(&open.conn, time)?;
+        reminders::settle_all(&open.conn, &self.now())?;
+        settings::load(&open.conn)
+    }
+
+    pub fn set_reminder_preset(&mut self, minutes: &[u32]) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_reminder_preset(&open.conn, minutes)?;
+        settings::load(&open.conn)
+    }
+
+    pub fn set_keep_running(&mut self, keep_running: bool) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_keep_running(&open.conn, keep_running)?;
+        settings::load(&open.conn)
+    }
+
+    /// Whether closing the window should leave the app running. A vault that
+    /// is locked or not set up has no reminders to stay for.
+    pub fn keeps_running(&self) -> bool {
+        self.opened()
+            .and_then(|open| settings::keep_running(&open.conn))
+            .unwrap_or(false)
+    }
+
+    // ---------------------------------------------------------- reminders
+
+    /// The reminders that have come due since the last call, oldest first.
+    /// Those marked missed came due while Daybook was not running.
+    pub fn take_reminders(&mut self) -> Result<Vec<Reminder>> {
+        let now = self.now();
+        let open = self.opened_mut()?;
+        let tx = open.conn.transaction()?;
+        let taken = reminders::take(&tx, &now)?;
+        tx.commit()?;
+        Ok(taken)
+    }
+
+    /// The missed reminders not yet dismissed, oldest first.
+    pub fn missed_reminders(&self) -> Result<Vec<Reminder>> {
+        reminders::missed(&self.opened()?.conn, &self.now())
+    }
+
+    pub fn dismiss_missed_reminders(&mut self) -> Result<()> {
+        reminders::dismiss_missed(&self.opened()?.conn)
+    }
+
+    /// After an item is saved: its reminders for moments already gone by are
+    /// not given.
+    fn settle_reminders(&self, kind: Kind, item_id: &str) -> Result<()> {
+        reminders::settle(&self.opened()?.conn, kind, item_id, &self.now())
     }
 
     /// Runs edits to synced data in one transaction. Everything written through

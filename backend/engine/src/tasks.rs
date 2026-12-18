@@ -4,11 +4,18 @@
 //! user should see right now (the due date in their zone, whether it is
 //! overdue). Writes go through [`Writer`] one changed field at a time.
 //!
+//! A task can repeat: it is then worked on anew on each day from the day set
+//! to work on it, every day or on weekdays, up to its due date if it has
+//! one. Such a task is never completed for good: each of its days is ticked
+//! off on its own, in a row of `task_days`.
+//!
 //! A task can be linked to one event. It stays an ordinary task; the link
 //! only means it is listed with the event and deleted along with it.
 
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
-use jiff::civil::{Date, Time};
+use jiff::civil::{Date, Time, Weekday};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -18,24 +25,65 @@ use crate::dates::{self, Due, LocalDue, Now};
 use crate::error::{Error, Result};
 use crate::ids::{INBOX_SPACE_ID, new_id};
 use crate::order::{self, Placed};
-use crate::{events, spaces, text, trash};
+use crate::{events, reminders, spaces, text, trash};
 
 const TABLE: &str = "tasks";
+const DAYS_TABLE: &str = "task_days";
 const MAX_TITLE_CHARS: usize = 500;
 const MAX_NOTES_CHARS: usize = 100_000;
 const COLUMNS: &str = "t.id, t.space_id, t.title, t.notes, t.due_date, t.due_time, t.due_zone,
      t.start_date, t.completed_at, t.position,
      CASE WHEN t.space_id = '00000000-0000-7000-8000-000000000001' THEN -1
           ELSE coalesce(s.position, 0) END,
-     t.event_id, e.title";
+     t.event_id, e.title, t.reminders, t.due_at_cfp,
+     t.work_date, t.work_time, t.work_zone, t.repeat";
 // A link to an event that has been deleted reads as no link.
 const FROM: &str = "FROM tasks t
      LEFT JOIN spaces s ON s.id = t.space_id
      LEFT JOIN events e ON e.id = t.event_id AND e.deleted_at IS NULL";
 
+/// On which days a repeating task is worked on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum Repeat {
+    /// Every day.
+    Daily,
+    /// Monday to Friday.
+    Weekdays,
+}
+
+impl Repeat {
+    fn as_str(self) -> &'static str {
+        match self {
+            Repeat::Daily => "daily",
+            Repeat::Weekdays => "weekdays",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "daily" => Some(Repeat::Daily),
+            "weekdays" => Some(Repeat::Weekdays),
+            _ => None,
+        }
+    }
+
+    fn covers(self, day: Date) -> bool {
+        match self {
+            Repeat::Daily => true,
+            Repeat::Weekdays => !matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "separate facts about a task that the screens show one by one, not states of one thing"
+)]
 pub struct Task {
     pub id: String,
     pub space_id: String,
@@ -50,14 +98,31 @@ pub struct Task {
     /// done it shows on today in the calendar. Without one, work starts a
     /// set number of days before the deadline (see `Settings::lead_days`).
     pub start_date: Option<String>,
+    /// When the user means to work on it, as it was entered: a day, with or
+    /// without a time. Apart from the due date and the start date.
+    pub work: Option<Due>,
+    /// That day and time in the user's current time zone.
+    pub local_work: Option<LocalDue>,
+    /// Set for a task that repeats from the day in `work`, at that time;
+    /// `due`, if set, is then its last day.
+    pub repeat: Option<Repeat>,
+    /// Done. For a repeating task: done on the latest of its days so far;
+    /// in the calendar, done on the day it is shown on.
     pub completed: bool,
-    /// Open and past its due date or time.
+    /// Open and past its due date or time. For a repeating task in the
+    /// calendar: not done on a day that has passed.
     pub overdue: bool,
     /// Open and not yet at its start date.
     pub deferred: bool,
     /// The event this task belongs to, if any.
     pub event_id: Option<String>,
     pub event_title: Option<String>,
+    /// Minutes before the time to work on it, or without one before it is
+    /// due, that a reminder is given; longest first.
+    pub reminders: Vec<u32>,
+    /// It is due at the CFP deadline of the conference it belongs to; `due`
+    /// is that deadline and moves with it.
+    pub due_at_cfp: bool,
 }
 
 /// What is needed to add a task.
@@ -73,10 +138,20 @@ pub struct NewTask {
     /// done it shows on today in the calendar. Without one, work starts a
     /// set number of days before the deadline (see `Settings::lead_days`).
     pub start_date: Option<String>,
+    /// When the user means to work on it.
+    pub work: Option<Due>,
+    /// Repeat from the day in `work`; needs one.
+    pub repeat: Option<Repeat>,
     /// Plain text.
     pub notes: Option<String>,
     /// The event this task belongs to.
     pub event_id: Option<String>,
+    /// Minutes before the time to work on it, or without one before it is
+    /// due, that a reminder is given.
+    pub reminders: Vec<u32>,
+    /// Make it due at the CFP deadline of the conference it belongs to;
+    /// `due` is then not used.
+    pub due_at_cfp: bool,
 }
 
 /// Everything the task editor can change. The whole form is sent; only the
@@ -90,7 +165,15 @@ pub struct TaskEdit {
     pub space_id: String,
     pub due: Option<Due>,
     pub start_date: Option<String>,
+    /// When the user means to work on it.
+    pub work: Option<Due>,
+    /// Repeat from the day in `work`; needs one.
+    pub repeat: Option<Repeat>,
     pub event_id: Option<String>,
+    pub reminders: Vec<u32>,
+    /// Make it due at the CFP deadline of the conference it belongs to;
+    /// `due` is then not used.
+    pub due_at_cfp: bool,
 }
 
 /// A task as stored, plus what is needed to sort it.
@@ -101,6 +184,10 @@ struct Stored {
     notes: String,
     due: Option<Due>,
     start_date: Option<String>,
+    work: Option<Due>,
+    repeat: Option<Repeat>,
+    /// The days a repeating task was done on.
+    done_on: BTreeSet<Date>,
     completed: bool,
     /// When it was completed, in milliseconds since the Unix epoch.
     completed_at: Option<i64>,
@@ -111,6 +198,9 @@ struct Stored {
     event_id: Option<String>,
     /// Set only while the linked event exists.
     event_title: Option<String>,
+    reminders: Vec<u32>,
+    /// As stored, whether or not the event still exists.
+    due_at_cfp: bool,
 }
 
 /// A stored task resolved against the current moment.
@@ -118,6 +208,10 @@ pub(crate) struct Seen {
     pub(crate) task: Task,
     /// The due date and time in the user's zone.
     pub(crate) local: Option<(Date, Option<Time>)>,
+    /// The day and time to work on it in the user's zone.
+    pub(crate) work: Option<(Date, Option<Time>)>,
+    /// The days a repeating task was done on.
+    done_on: BTreeSet<Date>,
     /// The day it was completed, in the user's zone.
     pub(crate) completed_on: Option<Date>,
     /// The Inbox sorts first, then spaces in their manual order.
@@ -144,12 +238,12 @@ pub fn in_space(
             AND (?2 OR t.completed_at IS NULL)
           ORDER BY t.completed_at IS NOT NULL, t.position, t.id"
     );
-    let mut statement = conn.prepare(&sql)?;
-    let tasks = statement
-        .query_map(params![space_id, include_completed], stored)?
-        .map(|row| row.map(|task| see(task, now).task))
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(tasks)
+    Ok(select(conn, &sql, params![space_id, include_completed])?
+        .into_iter()
+        .map(|task| see(task, now).task)
+        // A repeating task done for today is stored like an open one.
+        .filter(|task| include_completed || !task.completed)
+        .collect())
 }
 
 /// The tasks linked to an event: open ones first, each group by due date
@@ -160,28 +254,25 @@ pub fn for_event(conn: &Connection, event_id: &str, now: &Now) -> Result<Vec<Tas
           WHERE t.event_id = ?1 AND t.deleted_at IS NULL
           ORDER BY t.completed_at IS NOT NULL, t.due_date IS NULL, t.due_date, t.due_time, t.id"
     );
-    let mut statement = conn.prepare(&sql)?;
-    let tasks = statement
-        .query_map(params![event_id], stored)?
-        .map(|row| row.map(|task| see(task, now).task))
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(tasks)
+    Ok(select(conn, &sql, params![event_id])?
+        .into_iter()
+        .map(|task| see(task, now).task)
+        .collect())
 }
 
-/// Every live task with a due date, resolved for the user's zone, in no
-/// particular order. Completed tasks are left out unless asked for.
+/// Every live task with a due date or a time to work on it, resolved for
+/// the user's zone, in no particular order. Completed tasks are left out unless asked for.
 pub(crate) fn dated(conn: &Connection, include_completed: bool, now: &Now) -> Result<Vec<Seen>> {
     let sql = format!(
         "SELECT {COLUMNS} {FROM}
-          WHERE t.deleted_at IS NULL AND t.due_date IS NOT NULL
+          WHERE t.deleted_at IS NULL
+            AND (t.due_date IS NOT NULL OR t.work_date IS NOT NULL)
             AND (?1 OR t.completed_at IS NULL)"
     );
-    let mut statement = conn.prepare(&sql)?;
-    let seen = statement
-        .query_map(params![include_completed], stored)?
-        .map(|row| row.map(|task| see(task, now)))
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(seen)
+    Ok(select(conn, &sql, params![include_completed])?
+        .into_iter()
+        .map(|task| see(task, now))
+        .collect())
 }
 
 /// The ids of the live tasks linked to an event.
@@ -212,22 +303,27 @@ fn ids(conn: &Connection, sql: &str, parameter: &str) -> Result<Vec<String>> {
 }
 
 fn see(stored: Stored, now: &Now) -> Seen {
-    // A due date that cannot be resolved (say, a zone this system does not
-    // know) falls back to the date and time as entered, so the task still shows.
-    let local = stored.due.as_ref().and_then(|due| {
-        due.resolve(now.zone()).ok().or_else(|| {
-            let date = dates::parse_date(&due.date).ok()?;
-            let time = due.time.as_deref().and_then(|t| dates::parse_time(t).ok());
-            Some((date, time))
-        })
-    });
-    let open = !stored.completed;
-    let overdue = open
+    let local = stored.due.as_ref().and_then(|due| in_zone(due, now));
+    let work = stored.work.as_ref().and_then(|work| in_zone(work, now));
+    let today = now.today();
+    let repeating = stored.repeat.is_some() && stored.work.is_some();
+    let completed = match (stored.repeat, &stored.work) {
+        // A repeating task is done when the latest of its days so far is.
+        (Some(repeat), Some(work)) => {
+            let last = local.map_or(today, |(last, _)| last.min(today));
+            latest_day(repeat, work, last).is_some_and(|day| stored.done_on.contains(&day))
+        }
+        _ => stored.completed,
+    };
+    let open = !completed;
+    let overdue = !repeating
+        && open
         && local.is_some_and(|(date, time)| match time {
             Some(time) => date.to_datetime(time) < now.civil(),
             None => date < now.today(),
         });
-    let deferred = open
+    let deferred = !repeating
+        && open
         && stored
             .start_date
             .as_deref()
@@ -245,35 +341,141 @@ fn see(stored: Stored, now: &Now) -> Seen {
             space_id: stored.space_id,
             title: stored.title,
             notes: stored.notes,
-            local_due: local.map(|(date, time)| LocalDue {
-                date: date.to_string(),
-                time: time.map(dates::format_time),
-            }),
+            local_due: local.map(local_due),
             due: stored.due,
             start_date: stored.start_date,
-            completed: stored.completed,
+            local_work: work.map(local_due),
+            work: stored.work,
+            repeat: stored.repeat.filter(|_| repeating),
+            completed,
             overdue,
             deferred,
             event_id: stored.event_id.filter(|_| stored.event_title.is_some()),
+            reminders: stored.reminders,
+            due_at_cfp: stored.due_at_cfp && stored.event_title.is_some(),
             event_title: stored.event_title,
         },
         local,
+        work,
+        done_on: stored.done_on,
         completed_on,
         space_rank: stored.space_rank,
         position: stored.position,
     }
 }
 
+/// One day of a repeating task.
+pub(crate) struct Occurrence {
+    /// The day as the task counts them: the one to tick off.
+    pub(crate) day: Date,
+    /// That day and the time to work in the user's zone.
+    pub(crate) local: (Date, Option<Time>),
+    pub(crate) done: bool,
+}
+
+impl Seen {
+    /// The days of a repeating task that fall on `from..=to` in the user's
+    /// zone, in order: from the day set to work on it up to its due date,
+    /// if it has one. Empty for a task that does not repeat.
+    pub(crate) fn occurrences(&self, from: Date, to: Date, now: &Now) -> Vec<Occurrence> {
+        let (Some(repeat), Some(work)) = (self.task.repeat, &self.task.work) else {
+            return Vec::new();
+        };
+        let Ok(first) = dates::parse_date(&work.date) else {
+            return Vec::new();
+        };
+        let last = self.local.map(|(last, _)| last);
+        // A time pinned to another zone can fall on the day before or after
+        // here, so look a day beyond both ends.
+        let mut day = first.max(dates::add_days(from, -1));
+        let end = last.map_or(dates::add_days(to, 1), |last| {
+            last.min(dates::add_days(to, 1))
+        });
+        let mut found = Vec::new();
+        while day <= end {
+            let when = Due {
+                date: day.to_string(),
+                ..work.clone()
+            };
+            if repeat.covers(day)
+                && let Some(local) = in_zone(&when, now)
+                && local.0 >= from
+                && local.0 <= to
+            {
+                found.push(Occurrence {
+                    day,
+                    local,
+                    done: self.done_on.contains(&day),
+                });
+            }
+            let next = dates::add_days(day, 1);
+            if next == day {
+                break;
+            }
+            day = next;
+        }
+        found
+    }
+}
+
+/// A date and time as entered, for someone in the user's zone. One that
+/// cannot be resolved (say, a zone this system does not know) falls back to
+/// the date and time as entered, so the task still shows.
+fn in_zone(when: &Due, now: &Now) -> Option<(Date, Option<Time>)> {
+    when.resolve(now.zone()).ok().or_else(|| {
+        let date = dates::parse_date(&when.date).ok()?;
+        let time = when.time.as_deref().and_then(|t| dates::parse_time(t).ok());
+        Some((date, time))
+    })
+}
+
+fn local_due((date, time): (Date, Option<Time>)) -> LocalDue {
+    LocalDue {
+        date: date.to_string(),
+        time: time.map(dates::format_time),
+    }
+}
+
 fn load(conn: &Connection, id: &str) -> Result<Stored> {
     let sql = format!("SELECT {COLUMNS} {FROM} WHERE t.id = ?1 AND t.deleted_at IS NULL");
-    conn.query_row(&sql, params![id], stored)
-        .optional()?
+    select(conn, &sql, params![id])?
+        .pop()
         .ok_or(Error::NotFound("task"))
+}
+
+/// Runs a query for [`COLUMNS`] and gives each repeating task its days done.
+fn select(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<Stored>> {
+    let mut statement = conn.prepare(sql)?;
+    let mut tasks = statement
+        .query_map(params, stored)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut days = conn.prepare("SELECT day FROM task_days WHERE task_id = ?1 AND done = 1")?;
+    for task in tasks.iter_mut().filter(|task| task.repeat.is_some()) {
+        task.done_on = days
+            .query_map([&task.id], |row| row.get::<_, Option<String>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .filter_map(|day| dates::parse_date(&day).ok())
+            .collect();
+    }
+    Ok(tasks)
+}
+
+/// The latest day a repeating task is worked on that is not after `until`.
+fn latest_day(repeat: Repeat, work: &Due, until: Date) -> Option<Date> {
+    let first = dates::parse_date(&work.date).ok()?;
+    // Weekdays are at most two days back from any day.
+    (0..3)
+        .map(|back| dates::add_days(until, -back))
+        .find(|day| repeat.covers(*day))
+        .filter(|day| *day >= first)
 }
 
 fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     let due_date: Option<String> = row.get(4)?;
     let completed_at: Option<i64> = row.get(8)?;
+    let work_date: Option<String> = row.get(15)?;
     Ok(Stored {
         id: row.get(0)?,
         space_id: row.get(1)?,
@@ -288,12 +490,26 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
             None => None,
         },
         start_date: row.get(7)?,
+        work: match work_date {
+            Some(date) => Some(Due {
+                date,
+                time: row.get(16)?,
+                zone: row.get(17)?,
+            }),
+            None => None,
+        },
+        repeat: row
+            .get::<_, Option<String>>(18)?
+            .and_then(|text| Repeat::parse(&text)),
+        done_on: BTreeSet::new(),
         completed: completed_at.is_some(),
         completed_at,
         position: row.get(9)?,
         space_rank: row.get(10)?,
         event_id: row.get(11)?,
         event_title: row.get(12)?,
+        reminders: reminders::decode(&row.get::<_, String>(13)?),
+        due_at_cfp: row.get(14)?,
     })
 }
 
@@ -310,11 +526,22 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Resul
     if let Some(start) = &new.start_date {
         dates::parse_date(start)?;
     }
+    if let Some(work) = &new.work {
+        work.validate()?;
+    }
+    check_repeat(new.repeat, new.work.as_ref())?;
     let notes = new.notes.as_deref().unwrap_or_default();
     check_notes(notes)?;
     if let Some(event_id) = &new.event_id {
         events::require_live(writer.tx(), event_id)?;
     }
+    let reminders = reminders::clean(&new.reminders)?;
+    let cfp = if new.due_at_cfp {
+        Some(cfp_of(writer.tx(), new.event_id.as_deref())?)
+    } else {
+        None
+    };
+    let due = cfp.as_ref().or(new.due.as_ref());
 
     let id = new_id();
     let mut fields = vec![
@@ -323,16 +550,28 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Resul
         ("position", json!(next_position(writer.tx(), space_id)?)),
         ("created_at", json!(now.millis())),
     ];
-    fields.extend(due_fields(new.due.as_ref()));
+    fields.extend(due_fields(due));
+    if new.due_at_cfp {
+        fields.push(("due_at_cfp", json!(1)));
+    }
     // Empty values are the column defaults; writing them would only add noise to the log.
     if let Some(start) = &new.start_date {
         fields.push(("start_date", json!(start)));
+    }
+    if new.work.is_some() {
+        fields.extend(work_fields(new.work.as_ref()));
+    }
+    if let Some(repeat) = new.repeat {
+        fields.push(("repeat", json!(repeat.as_str())));
     }
     if !notes.is_empty() {
         fields.push(("notes", json!(notes)));
     }
     if let Some(event_id) = &new.event_id {
         fields.push(("event_id", json!(event_id)));
+    }
+    if !reminders.is_empty() {
+        fields.push(("reminders", json!(reminders::encode(&reminders))));
     }
     writer.set(TABLE, &id, &fields)?;
     Ok(id)
@@ -349,6 +588,10 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &TaskEdit) -> Resu
     if let Some(start) = &edit.start_date {
         dates::parse_date(start)?;
     }
+    if let Some(work) = &edit.work {
+        work.validate()?;
+    }
+    check_repeat(edit.repeat, edit.work.as_ref())?;
 
     let mut fields: Vec<(&str, Json)> = Vec::new();
     if title != current.title {
@@ -364,10 +607,21 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &TaskEdit) -> Resu
         let position = next_position(writer.tx(), &edit.space_id)?;
         fields.push(("position", json!(position)));
     }
-    if edit.due != current.due {
+    // Due at the CFP deadline, the task takes the conference's, whatever the
+    // form says.
+    let cfp = if edit.due_at_cfp {
+        Some(cfp_of(writer.tx(), edit.event_id.as_deref())?)
+    } else {
+        None
+    };
+    let due = cfp.as_ref().or(edit.due.as_ref());
+    if edit.due_at_cfp != current.due_at_cfp {
+        fields.push(("due_at_cfp", json!(i32::from(edit.due_at_cfp))));
+    }
+    if due != current.due.as_ref() {
         let before = due_fields(current.due.as_ref());
         fields.extend(
-            due_fields(edit.due.as_ref())
+            due_fields(due)
                 .into_iter()
                 .zip(before)
                 .filter(|(after, before)| after != before)
@@ -377,6 +631,23 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &TaskEdit) -> Resu
     if edit.start_date != current.start_date {
         fields.push(("start_date", json!(edit.start_date)));
     }
+    if edit.work != current.work {
+        let before = work_fields(current.work.as_ref());
+        fields.extend(
+            work_fields(edit.work.as_ref())
+                .into_iter()
+                .zip(before)
+                .filter(|(after, before)| after != before)
+                .map(|(after, _)| after),
+        );
+    }
+    if edit.repeat != current.repeat {
+        fields.push(("repeat", json!(edit.repeat.map(Repeat::as_str))));
+        // A task that starts to repeat is open again.
+        if edit.repeat.is_some() && current.completed {
+            fields.push(("completed_at", Json::Null));
+        }
+    }
     // Compared with what is stored, so saving also clears a link to an event
     // that no longer exists.
     if edit.event_id != current.event_id {
@@ -385,16 +656,43 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &TaskEdit) -> Resu
         }
         fields.push(("event_id", json!(edit.event_id)));
     }
+    let reminders = reminders::clean(&edit.reminders)?;
+    if reminders != current.reminders {
+        fields.push(("reminders", json!(reminders::encode(&reminders))));
+    }
     writer.set(TABLE, id, &fields)
 }
 
+/// Marks a task done or not done. For a repeating task that is for one of
+/// its days alone, `day` (`YYYY-MM-DD`) or today.
 pub(crate) fn set_completed(
     writer: &mut Writer<'_>,
     id: &str,
     completed: bool,
+    day: Option<&str>,
     now: &Now,
 ) -> Result<()> {
     let current = load(writer.tx(), id)?;
+    if current.repeat.is_some() {
+        let day = day.map_or(Ok(now.today()), dates::parse_date)?;
+        if current.done_on.contains(&day) == completed {
+            return Ok(());
+        }
+        // One row per task and day, with an id every device arrives at.
+        let row = format!("{id}:{day}");
+        let known: bool = writer.tx().query_row(
+            "SELECT EXISTS (SELECT 1 FROM task_days WHERE id = ?1)",
+            params![row],
+            |row| row.get(0),
+        )?;
+        let mut fields = Vec::new();
+        if !known {
+            fields.push(("task_id", json!(id)));
+            fields.push(("day", json!(day.to_string())));
+        }
+        fields.push(("done", json!(i32::from(completed))));
+        return writer.set(DAYS_TABLE, &row, &fields);
+    }
     if current.completed == completed {
         return Ok(());
     }
@@ -409,6 +707,10 @@ pub(crate) fn set_completed(
 /// Moves a task to another day, keeping its time and zone. `None` clears the due date.
 pub(crate) fn reschedule(writer: &mut Writer<'_>, id: &str, date: Option<&str>) -> Result<()> {
     let current = load(writer.tx(), id)?;
+    // Given a day of its own, a task no longer follows the CFP deadline.
+    if current.due_at_cfp && current.due.as_ref().map(|due| due.date.as_str()) != date {
+        writer.set(TABLE, id, &[("due_at_cfp", json!(0))])?;
+    }
     match date {
         Some(date) if current.due.as_ref().is_some_and(|due| due.date == date) => Ok(()),
         Some(date) => {
@@ -418,6 +720,17 @@ pub(crate) fn reschedule(writer: &mut Writer<'_>, id: &str, date: Option<&str>) 
         None if current.due.is_some() => writer.set(TABLE, id, &due_fields(None)),
         None => Ok(()),
     }
+}
+
+/// Moves the time to work on a task to another day, keeping the time and
+/// zone. A task without one gets that day, with no time.
+pub(crate) fn replan(writer: &mut Writer<'_>, id: &str, date: &str) -> Result<()> {
+    let current = load(writer.tx(), id)?;
+    if current.work.as_ref().is_some_and(|work| work.date == date) {
+        return Ok(());
+    }
+    dates::parse_date(date)?;
+    writer.set(TABLE, id, &[("work_date", json!(date))])
 }
 
 /// Moves a task to sit just before `before` in its space, or to the end.
@@ -468,12 +781,67 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     )
 }
 
+/// The CFP deadline a task is to be due at: that of the event it belongs to.
+fn cfp_of(conn: &Connection, event_id: Option<&str>) -> Result<Due> {
+    let Some(event_id) = event_id else {
+        return Err(Error::Invalid(
+            "only a task that belongs to a conference can be due at its CFP deadline".into(),
+        ));
+    };
+    events::cfp(conn, event_id)?
+        .ok_or_else(|| Error::Invalid("that event has no CFP deadline".into()))
+}
+
+/// After an event's CFP deadline changed: makes its tasks that are due at
+/// the deadline due at the new one. With the deadline removed they keep the
+/// date they had, as their own. Returns the ids of the tasks changed.
+pub(crate) fn follow_cfp(
+    writer: &mut Writer<'_>,
+    event_id: &str,
+    cfp: Option<&Due>,
+) -> Result<Vec<String>> {
+    let following = ids(
+        writer.tx(),
+        "SELECT id FROM tasks
+          WHERE event_id = ?1 AND due_at_cfp = 1 AND deleted_at IS NULL
+          ORDER BY id",
+        event_id,
+    )?;
+    for id in &following {
+        let Some(cfp) = cfp else {
+            writer.set(TABLE, id, &[("due_at_cfp", json!(0))])?;
+            continue;
+        };
+        let current = load(writer.tx(), id)?;
+        let fields: Vec<_> = due_fields(Some(cfp))
+            .into_iter()
+            .zip(due_fields(current.due.as_ref()))
+            .filter(|(after, before)| after != before)
+            .map(|(after, _)| after)
+            .collect();
+        writer.set(TABLE, id, &fields)?;
+    }
+    Ok(following)
+}
+
 /// The three due columns for a due date, or for none.
 fn due_fields(due: Option<&Due>) -> [(&'static str, Json); 3] {
+    when_fields(["due_date", "due_time", "due_zone"], due)
+}
+
+/// The three columns for the time to work on a task, or for none.
+fn work_fields(work: Option<&Due>) -> [(&'static str, Json); 3] {
+    when_fields(["work_date", "work_time", "work_zone"], work)
+}
+
+fn when_fields(
+    [date, time, zone]: [&'static str; 3],
+    when: Option<&Due>,
+) -> [(&'static str, Json); 3] {
     [
-        ("due_date", json!(due.map(|due| &due.date))),
-        ("due_time", json!(due.and_then(|due| due.time.as_ref()))),
-        ("due_zone", json!(due.and_then(|due| due.zone.as_ref()))),
+        (date, json!(when.map(|when| &when.date))),
+        (time, json!(when.and_then(|when| when.time.as_ref()))),
+        (zone, json!(when.and_then(|when| when.zone.as_ref()))),
     ]
 }
 
@@ -497,6 +865,15 @@ fn placed(conn: &Connection, space_id: &str) -> Result<Vec<Placed>> {
         .query_map([space_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+fn check_repeat(repeat: Option<Repeat>, work: Option<&Due>) -> Result<()> {
+    if repeat.is_some() && work.is_none() {
+        return Err(Error::Invalid(
+            "a task that repeats needs a day to work on it first".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn check_notes(notes: &str) -> Result<()> {
@@ -544,7 +921,11 @@ mod tests {
             space_id: current.space_id.clone(),
             due: current.due.clone(),
             start_date: current.start_date.clone(),
+            work: current.work.clone(),
+            repeat: current.repeat,
             event_id: current.event_id.clone(),
+            reminders: current.reminders.clone(),
+            due_at_cfp: current.due_at_cfp,
         };
         db.write(|w| update(w, &id, &unchanged));
         assert_eq!(db.changed_columns(&id).len(), created, "nothing changed");
@@ -559,8 +940,8 @@ mod tests {
         db.write(|w| update(w, &id, &retimed));
         assert_eq!(db.changed_columns(&id)[created..], ["due_time"]);
 
-        db.write(|w| set_completed(w, &id, true, &now));
-        db.write(|w| set_completed(w, &id, true, &now));
+        db.write(|w| set_completed(w, &id, true, None, &now));
+        db.write(|w| set_completed(w, &id, true, None, &now));
         assert_eq!(
             db.changed_columns(&id)[created + 1..],
             ["completed_at"],

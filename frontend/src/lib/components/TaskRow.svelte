@@ -65,6 +65,7 @@
 
   function dragStart(event: DragEvent) {
     drag.taskId = task.id;
+    drag.planned = false;
     event.dataTransfer?.setData("text/plain", task.title);
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
   }

@@ -31,6 +31,8 @@ The core must not depend on desktop-only facilities, so it can be reused on mobi
 
 Daybook has three kinds of things the user creates: spaces, tasks and events. There is deliberately no separate conference entity.
 
+Upgrading Daybook never asks the user for anything (decided 16 December 2026). In the tables that hold the user's data, the database requires nothing but an id: every other field is optional or has a starting value, so a new version can add fields without needing values for what is already stored. What an item must have, such as a title or dates that fit together, is checked by the Rust core whenever the item is saved, by any screen or, later, by sync; the screens only show what the core would refuse. Tests fail if a table breaks the first rule or if a row with nothing but its id breaks a view.
+
 ### Spaces
 
 - A space is a top-level area such as Work, Personal or Speaking.
@@ -65,11 +67,13 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 - An event has a type: meeting, appointment, conference or other (the starting value). The list is fixed in the app and can grow.
 - Only a conference shows a conference status: `attending` (the starting value), `CFP submitted`, `speaking` (the proposal was accepted), `CFP rejected`.
 - The status is a manual control in the event's editor. Nothing sets it automatically, and it is not connected to any task.
+- A conference can have a CFP deadline: a date, optionally with a time and the zone it is pinned to, entered like a task's due date. It is not drawn on the calendar itself; it shows through the tasks that are due at it. (Decided 16 December 2026.)
 
 ### Links between tasks and events
 
 - One event can have many linked tasks. A task links to at most one event.
 - Linked tasks are ordinary tasks. None of them has a special role, and a linked task can be in a different space from its event.
+- A task of a conference that has a CFP deadline can be set to be due at that deadline instead of on a date of its own. Its due date is then the deadline: when the deadline changes, the task moves with it, and so do its reminders and the day work on it starts. Dragging such a task to another day, or removing the deadline, leaves it with a date of its own.
 - The link is set from either side: "Add task" in the event's editor, or the Event field in the task's editor.
 
 ### Deletion and undo
@@ -87,7 +91,7 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 A conference is tracked with the pieces above and nothing else:
 
 1. A multi-day event of type conference, in whichever space fits.
-2. Linked tasks for the work around it: a CFP task due at the CFP closing time (with its time zone), writing the abstract, booking travel.
+2. The CFP deadline on the event, and linked tasks for the work around it: a CFP task due at the deadline, writing the abstract, booking travel.
 3. The conference status on the event, changed by hand: attending, then CFP submitted, then speaking if the proposal is accepted.
 
 Both the conference dates and the CFP deadline appear on the calendar.
@@ -123,8 +127,11 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
 - The sidebar lists the spaces and Trash. Adding a space and Settings are icons beside the "Spaces" heading, shown while that row is pointed at or reached by keyboard. The calendar with every space in it has no entry of its own: it is what opens. Clicking a space narrows the calendar to that space, and clicking it again shows every space; Trash opens and closes the same way.
 - Space toggles in the sidebar filter it. Switching a space off removes that space's tasks, events and feeds; switching it on adds them back.
 - Only tasks with a due date appear here. A task without one is found in its space.
-- A task has a deadline (its due date) and a day work on it starts: its own start date, or a set number of days before the deadline when it has none (7 by default, changed in Settings; kept per device). A task always shows on its deadline day. From the day work starts until it is done, it also shows on today, after the day's own items, worded with its deadline ("Due: Fri, Dec 18"); nearest deadline first. In the week view the time or deadline sits above the title. Completed tasks stay on their deadline day, struck through; one completed today that is due on another day also stays on today, struck through, until the day ends.
-- Within a day: first events with no start time that day (all-day events, and later days of an event that began earlier), by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by space (Inbox first, then spaces in their order), each group in manual order.
+- A task has a deadline (its due date) and a day work on it starts: its own start date, or a set number of days before the deadline when it has none (7 by default, changed in Settings; kept per device). A task always shows on its deadline day. From the day work starts until it is done, it also shows on today, after the day's own items, worded with the days left ("Due: 3 days") and colored by how near that is: red with one day left, orange with three or fewer, yellow with five or fewer, gray beyond; nearest deadline first. In the week view the time or deadline sits above the title. Completed tasks stay on their deadline day, struck through; one completed today that is due on another day also stays on today, struck through, until the day ends.
+- A task can also have a time to work on it: a day with an optional time and zone, separate from the deadline and from the start date (decided 18 December 2026). The task shows on that day too, in time order when it has a time, with its deadline noted on the card; when that is also the deadline day it shows once, at the time to work. Dragging it from there moves the day to work, not the deadline. An open task whose day to work has passed is carried on today. A task may have a time to work on it and no deadline.
+- A task with a day to work on it can repeat, every day or on weekdays (Monday to Friday), decided 18 December 2026. It then shows on each of its days from that day, at the time to work if it has one; its due date, if set, is its last day and is not a deadline worked towards (nothing is carried on today, and it has no start date). It is ticked off day by day, each day on its own: a done day is a row of its own (table `task_days`, one per task and day, synced; its id is the task's id and the day, so the same day ticked on two devices is one row). Ticking today leaves an earlier skipped day skipped; it is caught up on by ticking that day itself, and unticking a day touches no other. A day that has passed without it shows the task as missed, in the overdue color; nothing of it is carried forward. In a space's list the task is done when today is. Reminders are given for each day not yet done. A repeating task cannot be dragged to another day. Events still do not repeat.
+- The task editor keeps the deadline, the time to work and the start date together in one group, "Dates".
+- Within a day: first the events that cover several days, each on the same line on every one of its days in a week so that its days line up across the columns (a day leaves a line empty where an event above has ended or not begun; the earlier and the longer event take the upper lines); then one-day events with no start time, by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by space (Inbox first, then spaces in their order), each group in manual order.
 - An event that spans several days is shown on each day it covers, as one bar across the days, marked "day 2 of 3" in the week layout. Its start time shows on its first day and its end time on its last.
 - An overdue task stays on the day it was due, marked red, and is carried on today like a task being worked on, worded "Overdue: 3 days", ahead of the others. There is no separate overdue section. Events are never overdue; one that has ended is dimmed and crossed out.
 - Every day has an add button for a new task or event on that day, shown while the day is pointed at or reached by keyboard; clicking an item opens it.
@@ -140,9 +147,15 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
 
 ## Reminders and background behaviour
 
-- Closing the window leaves Daybook running in the tray (Windows, Linux) or menu bar (macOS) so reminders fire.
-- Start at login is a setting.
-- Reminders missed while the app was not running are shown at next launch.
+Decided 16 December 2026.
+
+- A task or an event has up to five reminders, each a time before it is due or starts (at the time, minutes, hours, days or weeks before; four weeks at most). They are stored on the item and sync with it, so rescheduling the item moves its reminders. A task with a time to work on it is reminded about that time ("Planned for today at 14:00") and not about its deadline. For an item with a time, the editor offers to set a group of reminders in one go: 10 minutes and 1 minute before by default, changed in Settings (kept per device). There is no reminder at a fixed date and time, and no snooze.
+- An item with a date but no time is reminded about at one time of day set in Settings (09:00 by default, kept per device), on the day or as many days before as the reminder says.
+- A linked calendar has one reminder setting for all of its events (off by default), set where the calendar is edited. Meetings the user declined are passed over; the reminders a calendar file carries itself are not used.
+- A reminder is a system notification with the item's title and when it is ("Due today at 15:00"). Each is given once per device. Completed tasks are not reminded about, and saving an item never announces a reminder whose moment has already gone by.
+- A reminder that came due while Daybook was not running (more than five minutes late, up to a week back) is not announced; these are listed in the window when it next opens, until dismissed.
+- Closing the window leaves Daybook running in the tray (Windows, Linux) or menu bar (macOS) so reminders fire; the icon's menu opens the window or quits. A setting turns this off, and then closing quits.
+- Daybook can start when the user logs in (off by default); started that way it stays in the background. The system keeps this setting.
 
 ## Security and encryption
 
@@ -179,7 +192,7 @@ Needed before the milestone named in brackets.
 2. **The feed library (later).** Feeds are read with `calcard`, whose repository is archived and which depends on the unmaintained `chrono`; accepted for now with an exception in `deny.toml`. Revisit when a maintained alternative has matured.
 3. **Dragging events (later).** Whether an event can be dragged to another day in the calendar or the list, as a task can.
 4. **The rejected status (later).** "CFP rejected" was kept from the earlier list of statuses; whether a rejected proposal should instead go back to "attending".
-5. **Reminder details (reminders).** Defaults, snooze, several reminders per item, reminders for external events.
+5. **Reminder details (later).** Snooze, a default reminder for new items, and opening the item from its notification. Several reminders per item and reminders for external events were settled on 16 December 2026.
 6. **Locale (release).** Translations, and whether the time format should start from the system's setting. It is 24-hour until changed in Settings.
 7. **Quick capture (reminders).** Global hotkey, natural-language dates.
 8. **Data safety (release).** Backup, plain export formats (the database file is unreadable without the key), import from other apps.
