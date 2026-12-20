@@ -1,11 +1,11 @@
 <script lang="ts">
   import { app, call } from "#lib/app.svelte.ts";
   import { commands, type Reminder } from "#lib/bindings.ts";
-  import SpaceMark from "./SpaceMark.svelte";
+  import TagMark from "./TagMark.svelte";
   import { Button } from "./ui/button/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
 
-  // The reminders that came due while Daybook was not running, listed once
+  // The reminders that came due while Bydyk was not running, listed once
   // it is: they were not announced, so nothing is lost by having been away.
   // Closing the list, however it is closed, counts as having seen them.
   let missed = $state<Reminder[]>([]);
@@ -35,7 +35,7 @@
 <Dialog.Root {open} onOpenChange={close}>
   <Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
     <Dialog.Header>
-      <Dialog.Title>While Daybook was closed</Dialog.Title>
+      <Dialog.Title>While Bydyk was closed</Dialog.Title>
       <Dialog.Description>
         {missed.length === 1 ? "This reminder" : "These reminders"} came due and could not be given.
       </Dialog.Description>
@@ -44,7 +44,7 @@
     <ul class="grid gap-2">
       {#each missed as reminder, index (index)}
         <li class="flex items-baseline gap-2">
-          <SpaceMark spaceId={reminder.spaceId} class="translate-y-[-1px]" />
+          <TagMark tags={reminder.tags} class="translate-y-[-1px]" />
           <span class="min-w-0">
             <span class="block font-medium wrap-anywhere">{reminder.title}</span>
             <span class="text-muted-foreground block text-sm">{reminder.summary}</span>

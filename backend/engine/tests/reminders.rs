@@ -81,7 +81,7 @@ fn edit_of(task: &Task) -> TaskEdit {
     TaskEdit {
         title: task.title.clone(),
         notes: task.notes.clone(),
-        space_id: task.space_id.clone(),
+        tags: task.tags.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
         work: task.work.clone(),
@@ -289,7 +289,7 @@ fn a_calendar_feed_reminds_about_each_event_the_user_has_not_declined() {
     // Switched off and on again: nothing from before the change is announced.
     let mut edit = FeedEdit {
         name: feed.name.clone(),
-        space_id: feed.space_id.clone(),
+        tags: feed.tags.clone(),
         url: None,
         email: feed.email.clone(),
         reminder: None,
@@ -342,7 +342,7 @@ fn too_many_or_too_distant_reminders_are_refused() {
 }
 
 #[test]
-fn closing_the_window_keeps_daybook_running_unless_turned_off() {
+fn closing_the_window_keeps_bydyk_running_unless_turned_off() {
     let (_dir, mut vault) = vault();
     assert!(vault.settings().expect("settings").keep_running);
     assert!(vault.keeps_running());
@@ -449,4 +449,29 @@ fn a_repeating_task_is_reminded_about_on_each_day_it_is_not_done() {
     assert_eq!(taken(&mut vault), NONE);
     go(&mut vault, "2026-12-17T11:52");
     assert_eq!(taken(&mut vault), ["Stretch: Planned for today at 12:00"]);
+}
+
+#[test]
+fn a_task_repeating_every_week_is_reminded_about_once_a_week() {
+    let (_dir, mut vault) = vault();
+    vault
+        .create_task(&NewTask {
+            title: "Review".into(),
+            work: Some(Due {
+                date: "2026-12-14".into(),
+                time: Some("12:00".into()),
+                zone: None,
+            }),
+            repeat: Some(Repeat::Weekly),
+            reminders: vec![10],
+            ..NewTask::default()
+        })
+        .expect("create task");
+
+    go(&mut vault, "2026-12-14T11:50");
+    assert_eq!(taken(&mut vault), ["Review: Planned for today at 12:00"]);
+    go(&mut vault, "2026-12-15T11:50");
+    assert_eq!(taken(&mut vault), NONE);
+    go(&mut vault, "2026-12-21T11:50");
+    assert_eq!(taken(&mut vault), ["Review: Planned for today at 12:00"]);
 }

@@ -48,7 +48,7 @@ export function describeError(error: unknown): string {
       case "invalidRecoveryCode":
         return "That isn't a valid recovery code. Check for a mistyped or missing character.";
       case "wrongKey":
-        return "That recovery code is valid, but it belongs to a different Daybook database.";
+        return "That recovery code is valid, but it belongs to a different Bydyk database.";
       case "wrongPassphrase":
         return "That passphrase isn't correct.";
       case "passphraseTooShort":
@@ -77,7 +77,14 @@ export function keepOpenForToast(event: PointerEvent) {
 /** What the task dialog is doing: changing a task, or adding one that starts from these values. */
 export type TaskEditorState =
   | { mode: "edit"; task: Task }
-  | { mode: "new"; spaceId: string | null; date: string | null; eventId?: string };
+  | {
+      mode: "new";
+      spaceId: string | null;
+      date: string | null;
+      eventId?: string;
+      /** The tags to start with; without them, the space's first tag. */
+      tags?: string[];
+    };
 
 /** What the event dialog is doing: changing an event, or adding one that starts on `date` in a space. */
 export type EventEditorState =
@@ -115,7 +122,7 @@ class App {
 
   async load() {
     if (!("__TAURI_INTERNALS__" in window)) {
-      this.fatal = "Daybook runs inside its desktop window. Start it with `pnpm tauri dev`.";
+      this.fatal = "Bydyk runs inside its desktop window. Start it with `pnpm tauri dev`.";
       return;
     }
     try {
@@ -180,7 +187,7 @@ class App {
     this.settings = await call(commands.setReminderPreset(minutes));
   }
 
-  /** Sets whether closing the window leaves Daybook running for reminders. */
+  /** Sets whether closing the window leaves Bydyk running for reminders. */
   async setKeepRunning(keepRunning: boolean) {
     this.settings = await call(commands.setKeepRunning(keepRunning));
   }
@@ -188,6 +195,12 @@ class App {
   /** Sets the zone offered for a task's or event's time, or clears it with null. */
   async setDefaultZone(zone: string | null) {
     this.settings = await call(commands.setDefaultZone(zone));
+  }
+
+  /** Replaces everything with the backup at `path`, then loads it all afresh. */
+  async restoreBackup(path: string) {
+    await this.enter(await call(commands.restoreBackup(path)));
+    this.revision += 1;
   }
 
   /** Reloads the space list and tells every view to reload its data. */

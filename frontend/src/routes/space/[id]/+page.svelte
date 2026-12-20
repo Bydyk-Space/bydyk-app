@@ -2,6 +2,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#lib/app.svelte.ts";
+  import { calendar } from "#lib/calendar.svelte.ts";
   import CalendarBoard from "#lib/components/CalendarBoard.svelte";
   import UndatedTasks from "#lib/components/UndatedTasks.svelte";
 
@@ -14,7 +15,10 @@
 {#if space}
   {#key space.id}
     <CalendarBoard {space} />
-    <UndatedTasks {space} />
+    <!-- The calendar's Tasks box leaves these out too. -->
+    {#if calendar.tasks}
+      <UndatedTasks {space} />
+    {/if}
   {/key}
 {:else}
   <div class="page">

@@ -31,20 +31,40 @@ export const commands = {
 	saveRecoveryCode: (options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("save_recovery_code", undefined, options)),
 	/** Records that the user has saved the recovery code. */
 	acknowledgeRecoveryCode: (options?: InvokeOptions) => typedError<Status, CommandError>(__TAURI_INVOKE("acknowledge_recovery_code", undefined, options)),
+	/** Where the automatic backups are kept and how recent the newest is. */
+	backups: (options?: InvokeOptions) => typedError<Backups, CommandError>(__TAURI_INVOKE("backups", undefined, options)),
+	/**
+	 * Asks where to save a backup and writes one there: the database as it is
+	 * now, still encrypted. Returns the path, or `null` if the user cancelled.
+	 */
+	saveBackup: (options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("save_backup", undefined, options)),
+	/**
+	 * Asks which backup file to restore. Returns its path, or `null` if the
+	 * user cancelled. Nothing is restored yet; see [`restore_backup`].
+	 */
+	pickBackup: (options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("pick_backup", undefined, options)),
+	/**
+	 * Replaces everything with the backup at `path`, after putting what is
+	 * there now aside in the backups folder.
+	 */
+	restoreBackup: (path: string, options?: InvokeOptions) => typedError<Status, CommandError>(__TAURI_INVOKE("restore_backup", { path }, options)),
 	/**
 	 * Records an error that happened in the window, so it ends up in the log
 	 * file with everything else instead of vanishing with the webview console.
 	 */
 	reportFrontendError: (message: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("report_frontend_error", { message }, options),
-	/** Live spaces, the Inbox first, with their open-task and event counts. */
+	/**
+	 * Live spaces, the Inbox first, with their tags and their open-task and
+	 * event counts.
+	 */
 	listSpaces: (options?: InvokeOptions) => typedError<Space[], CommandError>(__TAURI_INVOKE("list_spaces", undefined, options)),
 	/**
-	 * Adds a space at the end of the list, in the given color or the first
-	 * free one. Returns its id.
+	 * Adds a space at the end of the list, with the given icon or a folder and
+	 * a first tag named after it. Returns its id.
 	 */
-	createSpace: (name: string, color: Color | null, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("create_space", { name, color }, options)),
+	createSpace: (name: string, icon: Icon | null, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("create_space", { name, icon }, options)),
 	renameSpace: (id: string, name: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("rename_space", { id, name }, options)),
-	setSpaceColor: (id: string, color: Color, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_space_color", { id, color }, options)),
+	setSpaceIcon: (id: string, icon: Icon, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_space_icon", { id, icon }, options)),
 	/** Moves a space to sit just before `before`, or to the end when it is `null`. */
 	moveSpace: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_space", { id, before }, options)),
 	/**
@@ -56,6 +76,25 @@ export const commands = {
 	restoreSpace: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_space", { id }, options)),
 	/** Switches a space on or off in the calendar. */
 	setSpaceVisible: (id: string, visible: boolean, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("set_space_visible", { id, visible }, options)),
+	/**
+	 * Adds a tag at the end of a space's tags, in the given color or the first
+	 * free one. Returns its id.
+	 */
+	createTag: (spaceId: string, name: string, color: Color | null, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("create_tag", { spaceId, name, color }, options)),
+	/** Renames and recolors a tag. */
+	updateTag: (id: string, name: string, color: Color, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("update_tag", { id, name, color }, options)),
+	/**
+	 * Moves a tag to sit just before `before` among its space's tags, or to
+	 * the end when it is `null`. The first tag is what new items get.
+	 */
+	moveTag: (id: string, before: string | null, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("move_tag", { id, before }, options)),
+	/**
+	 * Deletes a tag. Refused while it is the only tag of its space, or of any
+	 * task, event or calendar feed.
+	 */
+	deleteTag: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("delete_tag", { id }, options)),
+	/** Brings back a deleted tag, onto everything that carried it. */
+	restoreTag: (id: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restore_tag", { id }, options)),
 	/**
 	 * The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and
 	 * events. A week or a month of the calendar: of every space that is
@@ -149,22 +188,22 @@ export const commands = {
 	/** Sets the reminders the editors offer to set in one go, as minutes before. */
 	setReminderPreset: (minutes: number[], options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_reminder_preset", { minutes }, options)),
 	/**
-	 * Sets whether closing the window leaves Daybook running in the tray or
+	 * Sets whether closing the window leaves Bydyk running in the tray or
 	 * menu bar, so reminders keep coming.
 	 */
 	setKeepRunning: (keepRunning: boolean, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_keep_running", { keepRunning }, options)),
 	/**
-	 * Whether Daybook starts when the user logs in. `null` where that cannot be
+	 * Whether Bydyk starts when the user logs in. `null` where that cannot be
 	 * set: a development build, which must not register itself with the system.
 	 */
 	startAtLogin: (options?: InvokeOptions) => typedError<boolean | null, CommandError>(__TAURI_INVOKE("start_at_login", undefined, options)),
 	/**
-	 * Makes Daybook start, or stop starting, when the user logs in. The system
+	 * Makes Bydyk start, or stop starting, when the user logs in. The system
 	 * keeps this, not the database. Returns the setting as it now is.
 	 */
 	setStartAtLogin: (enabled: boolean, options?: InvokeOptions) => typedError<boolean | null, CommandError>(__TAURI_INVOKE("set_start_at_login", { enabled }, options)),
 	/**
-	 * The reminders that came due while Daybook was not running and have not
+	 * The reminders that came due while Bydyk was not running and have not
 	 * been dismissed, oldest first.
 	 */
 	missedReminders: (options?: InvokeOptions) => typedError<Reminder[], CommandError>(__TAURI_INVOKE("missed_reminders", undefined, options)),
@@ -210,6 +249,16 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  What the user is told about backups. */
+export type Backups = {
+	/**  Where the automatic backups are kept. */
+	folder: string,
+	/**  `YYYY-MM-DD`: the day of the newest daily backup, if there is one. */
+	lastDaily?: string | null,
+	/**  How many daily backups there are. */
+	daily: number,
+};
+
 /**  A run of days for the calendar. */
 export type Calendar = {
 	/**  `YYYY-MM-DD` in the user's time zone. */
@@ -219,7 +268,7 @@ export type Calendar = {
 };
 
 /**
- *  The colors a space can have: a fixed set of muted tones, so the app
+ *  The colors a tag can have: a fixed set of muted tones, so the app
  *  decides how each looks in light and dark.
  */
 export type Color = "slate" | "steel" | "sage" | "clay" | "plum" | "ochre" | "teal" | "rose" | "olive" | "indigo" | "terracotta" | "mocha";
@@ -303,6 +352,18 @@ ends?: string | null;
  */
 lane?: number | null } | 
 /**
+ *  The day a conference's call for proposals closes: a marker that
+ *  lasts the whole day, drawn like an event. It is the conference's own
+ *  CFP deadline, not something stored apart from it.
+ */
+{ kind: "deadline"; 
+/**  The conference. */
+event: Event; 
+/**  `HH:MM` when the deadline has a time, in the user's zone. */
+time?: string | null; 
+/**  The deadline has gone by. */
+past: boolean } | 
+/**
  *  An event from a calendar feed on one of the days it covers. The other
  *  fields mean what they do for [`Entry::Event`].
  */
@@ -320,7 +381,13 @@ export type ErrorCode = "locked" | "alreadySetUp" | "invalidRecoveryCode" |
 
 export type Event = {
 	id: string,
+	/**  The space it was added to. An event stays in its space. */
 	spaceId: string,
+	/**
+	 *  The ids of its tags, in the order of the space's tags. At least one,
+	 *  except on an event that has only half arrived from another device.
+	 */
+	tags: string[],
 	title: string,
 	/**  Plain text. */
 	notes: string,
@@ -353,7 +420,8 @@ export type EventEdit = {
 	title: string,
 	notes: string,
 	location: string,
-	spaceId: string,
+	/**  Tags of the event's space; at least one. */
+	tags: string[],
 	when: When,
 	eventType: EventType,
 	conferenceStatus: ConferenceStatus,
@@ -372,7 +440,7 @@ export type EventType =
 /**  The only type with a [`ConferenceStatus`]. */
 "conference";
 
-/**  An event from a feed. It cannot be changed in Daybook. */
+/**  An event from a feed. It cannot be changed in Bydyk. */
 export type ExternalEvent = {
 	/**  Identifies the event until the feed is next fetched. */
 	id: string,
@@ -380,6 +448,8 @@ export type ExternalEvent = {
 	feedName: string,
 	/**  The feed's space. */
 	spaceId: string,
+	/**  The feed's tags. */
+	tags: string[],
 	title: string,
 	location: string,
 	/**  The feed's description of the event, as plain text. */
@@ -397,7 +467,10 @@ export type Feed = {
 	id: string,
 	/**  The user's name for it, else the calendar's own, else where it comes from. */
 	name: string,
+	/**  The space it was added to. A feed stays in its space. */
 	spaceId: string,
+	/**  The ids of its tags, which its events are shown with; at least one. */
+	tags: string[],
 	/**
 	 *  The server the feed comes from. The full address is a secret and is
 	 *  not handed out.
@@ -424,7 +497,8 @@ export type Feed = {
 /**  What can be changed about a subscription. */
 export type FeedEdit = {
 	name: string,
-	spaceId: string,
+	/**  Tags of the feed's space; at least one. */
+	tags: string[],
 	/**  A new address, or `None` to keep the current one. */
 	url?: string | null,
 	/**
@@ -438,6 +512,12 @@ export type FeedEdit = {
 	 */
 	reminder?: number | null,
 };
+
+/**
+ *  The icons a space can have: a fixed set of names, so the app decides
+ *  what each looks like.
+ */
+export type Icon = "inbox" | "folder" | "briefcase" | "house" | "user" | "users" | "heart" | "star" | "book" | "school" | "mic" | "plane" | "cart" | "dumbbell" | "gift" | "camera" | "code" | "wallet" | "calendar" | "coffee" | "leaf" | "palette" | "wrench" | "globe" | "gamepad" | "baby" | "paw" | "car" | "lightbulb" | "flag";
 
 /**  What a reminder is about. */
 export type Kind = "task" | "event" | 
@@ -469,6 +549,8 @@ export type NewEvent = {
 	title: string,
 	/**  Defaults to the Inbox. */
 	spaceId?: string | null,
+	/**  Tags of that space. Left empty, the event gets the space's first tag. */
+	tags: string[],
 	when: When,
 	location?: string | null,
 	/**  Plain text. */
@@ -488,6 +570,8 @@ export type NewFeed = {
 	name?: string | null,
 	/**  Defaults to the Inbox. */
 	spaceId?: string | null,
+	/**  Tags of that space. Left empty, the feed gets the space's first tag. */
+	tags: string[],
 	/**
 	 *  The user's email address in this calendar, to find their answers to
 	 *  invitations. Left empty, the calendar's owner is worked out.
@@ -502,6 +586,8 @@ export type NewTask = {
 	title: string,
 	/**  Defaults to the Inbox. */
 	spaceId?: string | null,
+	/**  Tags of that space. Left empty, the task gets the space's first tag. */
+	tags: string[],
 	due?: Due | null,
 	/**
 	 *  `YYYY-MM-DD`: the day work on the task starts. From then until it is
@@ -535,6 +621,8 @@ export type Reminder = {
 	/**  The task or event. For a feed's event, the feed. */
 	itemId: string,
 	spaceId: string,
+	/**  The tags the item carries now. */
+	tags: string[],
 	title: string,
 	/**
 	 *  When the task is due or the event starts, in the user's zone. Without
@@ -543,7 +631,7 @@ export type Reminder = {
 	local: LocalDue,
 	/**  A line saying when, ready to show: "Due today at 15:00". */
 	summary: string,
-	/**  It came due while Daybook was not running. */
+	/**  It came due while Bydyk was not running. */
 	missed: boolean,
 };
 
@@ -559,7 +647,9 @@ export type Repeat =
 /**  Every day. */
 "daily" | 
 /**  Monday to Friday. */
-"weekdays";
+"weekdays" | 
+/**  Once a week, on the weekday of the first day. */
+"weekly";
 
 /**  The user's answer to an invitation. */
 export type Response = "accepted" | "declined" | "tentative" | 
@@ -586,7 +676,7 @@ export type Settings = {
 	 *  longest first. Empty when the user wants no such shortcut.
 	 */
 	reminderPreset: number[],
-	/**  Closing the window leaves Daybook running, so reminders keep coming. */
+	/**  Closing the window leaves Bydyk running, so reminders keep coming. */
 	keepRunning: boolean,
 	/**
 	 *  IANA zone name offered for a task's or event's time when one is first set.
@@ -598,8 +688,16 @@ export type Settings = {
 export type Space = {
 	id: string,
 	name: string,
-	/**  The color its tasks and events are marked with. */
-	color: Color,
+	/**
+	 *  Shown beside its name, and as its switch in the calendar's filter.
+	 *  A space that never chose one has the inbox (the Inbox) or a folder.
+	 */
+	icon: Icon,
+	/**
+	 *  Its tags in manual order. The first is what a new task or event
+	 *  gets when none is picked.
+	 */
+	tags: Tag[],
 	/**  The built-in space that receives tasks created without one. It cannot be deleted. */
 	isInbox: boolean,
 	/**  Whether the space is switched on in the calendar. */
@@ -623,9 +721,29 @@ needsPassphrase: boolean } | { state: "ready";
 /**  Whether the user has confirmed they saved the recovery code. */
 recoveryCodeAcknowledged: boolean };
 
-export type Task = {
+export type Tag = {
 	id: string,
 	spaceId: string,
+	name: string,
+	color: Color,
+	/**  Tasks, events and calendar feeds that carry it, deleted ones left out. */
+	items: number,
+	/**
+	 *  How many of those carry no other tag. While there are any, the tag
+	 *  cannot be deleted.
+	 */
+	onlyTagOf: number,
+};
+
+export type Task = {
+	id: string,
+	/**  The space it was added to. A task stays in its space. */
+	spaceId: string,
+	/**
+	 *  The ids of its tags, in the order of the space's tags. At least one,
+	 *  except on a task that has only half arrived from another device.
+	 */
+	tags: string[],
 	title: string,
 	/**  Plain text. */
 	notes: string,
@@ -685,7 +803,8 @@ export type Task = {
 export type TaskEdit = {
 	title: string,
 	notes: string,
-	spaceId: string,
+	/**  Tags of the task's space; at least one. */
+	tags: string[],
 	due?: Due | null,
 	startDate?: string | null,
 	/**  When the user means to work on it. */

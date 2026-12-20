@@ -77,7 +77,7 @@ fn keychain_error(error: &keyring::Error) -> Error {
 ///
 /// macOS ties a keychain entry to the exact binary that created it, so every
 /// rebuild of an unsigned debug binary triggers a keychain password prompt.
-/// Debug builds use this store unless `DAYBOOK_KEYSTORE=os` is set. It is
+/// Debug builds use this store unless `BYDYK_KEYSTORE=os` is set. It is
 /// compiled out of release builds.
 #[cfg(debug_assertions)]
 #[derive(Debug)]
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     #[ignore = "uses the real system keychain"]
     fn os_keychain_round_trip() {
-        let store = OsKeyStore::new("app.daybook.test");
+        let store = OsKeyStore::new("app.bydyk.test");
         assert!(store.is_available());
         store.delete().expect("clean start");
         assert!(store.load().expect("load").is_none());

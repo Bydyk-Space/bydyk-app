@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import { parseDate } from "@internationalized/date";
   import CalendarDaysIcon from "@lucide/svelte/icons/calendar-days";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
@@ -6,32 +7,31 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import { replanTask, rescheduleTask } from "#lib/actions.ts";
   import { app, call } from "#lib/app.svelte.ts";
-  import {
-    commands,
-    type Calendar as CalendarDays,
-    type Entry,
-    type Space,
-  } from "#lib/bindings.ts";
-  import { calendar as shown, type CalendarView } from "#lib/calendar.svelte.ts";
+  import { commands, type Calendar as CalendarDays, type Space } from "#lib/bindings.ts";
+  import { calendar as shown, clock, type CalendarView } from "#lib/calendar.svelte.ts";
   import AddMenu from "./AddMenu.svelte";
+  import { lines } from "#lib/lines.ts";
+  import CalendarDeadline from "./CalendarDeadline.svelte";
+  import DayHeading from "./DayHeading.svelte";
+  import WeekSchedule from "./WeekSchedule.svelte";
+  import { Checkbox } from "./ui/checkbox/index.ts";
+  import { Label } from "./ui/label/index.ts";
   import CalendarEvent from "./CalendarEvent.svelte";
   import CalendarExternal from "./CalendarExternal.svelte";
   import CalendarTask from "./CalendarTask.svelte";
   import Segments from "./Segments.svelte";
-  import SpaceMark from "./SpaceMark.svelte";
+  import SpaceIcon from "./SpaceIcon.svelte";
   import { Button } from "./ui/button/index.ts";
   import { Calendar } from "./ui/calendar/index.ts";
   import * as Popover from "./ui/popover/index.ts";
   import {
     addDays,
     dayOfMonth,
-    localToday,
     longDate,
     monthGrid,
     monthTitle,
     periodTitle,
     shiftMonth,
-    weekdayName,
     weekdayNames,
     weekdayNumber,
     weekRange,
@@ -39,11 +39,14 @@
   import { drag } from "#lib/drag.svelte.ts";
 
   // The calendar: one week as seven day columns, or one month as a grid of
-  // whole weeks. Rust decides what is on each day and in what order; this
+  // whole weeks. While it shows the current week or month it follows the
+  // date: when a new one begins, it has moved on by itself. Rust decides what is on each day and in what order; this
   // lays the days out, moves between weeks and months, and opens the dialogs.
   // With `space` it is that space's own calendar: only its tasks and events,
   // whether or not the space is switched on in the shared one.
   let { space }: { space?: Space } = $props();
+
+  const WEEK = 7;
 
   const views: { value: CalendarView; label: string }[] = [
     { value: "week", label: "Week" },
@@ -51,75 +54,67 @@
   ];
 
   let weekStart = $derived(weekdayNumber(app.settings.weekStart));
-  let month = $derived(shown.date.slice(0, 7));
+  /** A day of the week or month on screen. */
+  let date = $derived(shown.date ?? clock.today);
+  let month = $derived(date.slice(0, 7));
   let range = $derived(
-    shown.view === "week" ? weekRange(shown.date, weekStart) : monthGrid(month, weekStart),
+    shown.view === "week" ? weekRange(date, weekStart) : monthGrid(month, weekStart),
   );
   let title = $derived(
     shown.view === "week" ? periodTitle(range.from, range.to) : monthTitle(month),
   );
 
   let days = $state<CalendarDays | null>(null);
-  /** Today as the backend sees it; this computer's date until the first answer. */
-  let today = $derived(days?.today ?? localToday());
+  let today = $derived(clock.today);
   /** The day a dragged task is currently over. */
   let dropDay = $state<string | null>(null);
   let picking = $state(false);
 
   $effect(() => {
     void app.revision;
+    // A new day changes what is overdue and what is carried on today, on
+    // whichever days are on screen.
+    void clock.today;
     call(commands.calendar(range.from, range.to, space?.id ?? null))
       .then((loaded) => (days = loaded))
       .catch((error) => app.fail(error));
   });
 
-  // An event of several days keeps one lane, a place from the top, on each
-  // of its days in a week, so its days line up across the columns. Where a
-  // day has an entry in a lane but nothing in a lane above it, that place is
-  // held open by an unseen copy of whatever fills the lane on the nearest
-  // day, which gives it the right height.
-  type Line = { entry: Entry; standIn: boolean; key: string };
-  const WEEK = 7;
-  const laneOf = (entry: Entry) => (entry.kind === "task" ? null : (entry.lane ?? null));
-  const keyOf = (entry: Entry) => (entry.kind === "task" ? entry.task.id : entry.event.id);
-
-  function lines(all: CalendarDays["days"], index: number): Line[] {
-    const start = index - (index % WEEK);
-    const week = all.slice(start, start + WEEK);
-    const nearest = (lane: number) =>
-      week
-        .map((day, at) => ({
-          entry: day.entries.find((entry) => laneOf(entry) === lane),
-          away: Math.abs(start + at - index),
+  // Tasks and events can each be left out as a whole, with the boxes beside
+  // the dates. Everything that is not a task counts as an event.
+  let kept = $derived(
+    days
+      ? days.days.map((day) => ({
+          ...day,
+          entries: day.entries.filter((entry) =>
+            entry.kind === "task" ? shown.tasks : shown.events,
+          ),
         }))
-        .filter((found) => found.entry !== undefined)
-        .sort((a, b) => a.away - b.away)[0]?.entry;
+      : [],
+  );
+  let laid = $derived(kept.map((_, index) => lines(kept, index)));
+  // With events alone, a week is drawn on a time grid, where each sits at
+  // its hours; with tasks in it, a day is a list.
+  // The grid needs the days side by side; a narrow window keeps the lists.
+  const wide = new MediaQuery("min-width: 48rem");
+  let schedule = $derived(shown.view === "week" && shown.events && !shown.tasks && wide.current);
 
-    const out: Line[] = [];
-    let next = 0;
-    for (const entry of all[index]?.entries ?? []) {
-      const lane = laneOf(entry);
-      for (; lane !== null && next < lane; next += 1) {
-        const filler = nearest(next);
-        if (filler) out.push({ entry: filler, standIn: true, key: `lane-${next}` });
-      }
-      if (lane !== null) next = lane + 1;
-      out.push({ entry, standIn: false, key: keyOf(entry) });
-    }
-    return out;
+  /** Whether `day` is in the week or month that is now. */
+  function current(day: string): boolean {
+    if (shown.view === "month") return day.slice(0, 7) === clock.today.slice(0, 7);
+    const week = weekRange(clock.today, weekStart);
+    return week.from <= day && day <= week.to;
   }
 
-  let laid = $derived(days ? days.days.map((_, index) => lines(days!.days, index)) : []);
-
-  /** Moves one week or one month back or forward. */
+  /** Moves one week or one month back or forward. The current one is followed, not pinned. */
   function step(by: -1 | 1) {
-    shown.date =
-      shown.view === "week" ? addDays(shown.date, 7 * by) : `${shiftMonth(month, by)}-01`;
+    const day = shown.view === "week" ? addDays(date, WEEK * by) : `${shiftMonth(month, by)}-01`;
+    shown.date = current(day) ? null : day;
   }
 
   /** Shows the week or month that contains the picked day. */
   function goTo(day: { toString(): string } | undefined) {
-    if (day) shown.date = day.toString();
+    if (day) shown.date = day.toString() === clock.today ? null : day.toString();
     picking = false;
   }
 
@@ -147,7 +142,7 @@
 </script>
 
 <svelte:head>
-  <title>{space ? `${space.name} · ${title}` : title} · Daybook</title>
+  <title>{space ? `${space.name} · ${title}` : title} · Bydyk</title>
 </svelte:head>
 
 <!-- Nothing here is text to select: a right click opens a menu and must not
@@ -186,7 +181,7 @@
               title="Go to date · double-click for today"
               ondblclick={() => {
                 picking = false;
-                shown.date = today;
+                shown.date = null;
               }}
             >
               <CalendarDaysIcon />
@@ -196,7 +191,7 @@
         <Popover.Content class="w-auto p-0" align="start">
           <Calendar
             type="single"
-            value={parseDate(shown.date)}
+            value={parseDate(date)}
             onValueChange={goTo}
             preventDeselect
             weekStartsOn={weekStart}
@@ -216,9 +211,21 @@
     </span>
     <span class="flex-1"></span>
 
+    <!-- What kinds of thing the calendar holds: each can be left out as a whole. -->
+    <span class="mr-3 flex items-center gap-4" role="group" aria-label="Show in the calendar">
+      <Label class="cursor-pointer font-normal">
+        <Checkbox bind:checked={shown.events} />
+        Events
+      </Label>
+      <Label class="cursor-pointer font-normal">
+        <Checkbox bind:checked={shown.tasks} />
+        Tasks
+      </Label>
+    </span>
+
     {#if space}
       <h1 class="flex items-center gap-2.5">
-        <SpaceMark spaceId={space.id} class="size-3" />
+        <SpaceIcon icon={space.icon} class="size-5" />
         {space.name}
       </h1>
       <span class="text-muted-foreground">{title}</span>
@@ -238,7 +245,9 @@
     {/if}
   </div>
 
-  {#if days && shown.view === "week"}
+  {#if days && schedule}
+    <WeekSchedule days={kept} {today} {space} />
+  {:else if days && shown.view === "week"}
     <!-- Seven columns on a wide window; one day under another on a narrow one. -->
     <div
       class="bg-card grid grid-cols-1 overflow-hidden rounded-lg border md:min-h-[calc(100dvh-9rem)] md:grid-cols-7"
@@ -254,33 +263,15 @@
           ondragleave={(event) => dragLeave(event, day.date)}
           ondrop={(event) => drop(event, day.date)}
         >
-          <h2 class="bg-muted/50 flex items-center gap-1.5 border-b py-1 pr-1 pl-2">
-            <span class="text-muted-foreground text-xs font-medium">{weekdayName(day.date)}</span>
-            <span
-              class={[
-                "grid h-6 min-w-6 place-items-center rounded-full px-1 text-sm tabular-nums",
-                day.date === today && "bg-primary text-primary-foreground font-semibold",
-              ]}
-            >
-              {dayOfMonth(day.date)}
-            </span>
-            <span class="flex-1"></span>
-            <!-- Out of the way until the day is pointed at or reached by
-                 keyboard; always there where there is no pointer to hover with. -->
-            <AddMenu
-              date={day.date}
-              spaceId={space?.id}
-              size="icon-xs"
-              class="opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100"
-              label={`Add task or event on ${longDate(day.date)}`}
-            />
-          </h2>
+          <DayHeading date={day.date} {today} spaceId={space?.id} />
           <ul class="flex min-h-12 flex-1 flex-col gap-1 p-1">
             {#each laid[index] ?? [] as { entry, standIn, key } (key)}
               {#if entry.kind === "event"}
                 <CalendarEvent {entry} {standIn} variant="card" />
               {:else if entry.kind === "external"}
                 <CalendarExternal {entry} {standIn} variant="card" />
+              {:else if entry.kind === "deadline"}
+                <CalendarDeadline {entry} variant="card" />
               {:else}
                 <CalendarTask
                   task={entry.task}
@@ -352,6 +343,8 @@
                   <CalendarEvent {entry} {standIn} variant="chip" faded={outside} />
                 {:else if entry.kind === "external"}
                   <CalendarExternal {entry} {standIn} variant="chip" faded={outside} />
+                {:else if entry.kind === "deadline"}
+                  <CalendarDeadline {entry} variant="chip" faded={outside} />
                 {:else}
                   <CalendarTask
                     task={entry.task}

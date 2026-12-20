@@ -1,8 +1,9 @@
 <script lang="ts">
   import { app, call, keepOpenForToast } from "#lib/app.svelte.ts";
   import { commands } from "#lib/bindings.ts";
-  import type { TextSize, Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
-  import { systemZone } from "#lib/dates.ts";
+  import type { Backups, TextSize, Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
+  import { localToday, shortDate, systemZone } from "#lib/dates.ts";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import Segments from "./Segments.svelte";
   import RemindersField from "./RemindersField.svelte";
   import TimeField from "./TimeField.svelte";
@@ -10,10 +11,23 @@
   import { Button } from "./ui/button/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
   import * as NativeSelect from "./ui/native-select/index.ts";
+  import * as Tabs from "./ui/tabs/index.ts";
   import ZoneField from "./ZoneField.svelte";
 
   // App settings. Open it by setting `open`.
   let { open = $bindable(false) }: { open: boolean } = $props();
+
+  const tabs = [
+    { value: "general", label: "General" },
+    { value: "datetime", label: "Date & time" },
+    { value: "reminders", label: "Reminders" },
+    { value: "backups", label: "Backups" },
+  ];
+  // It opens on the first tab each time.
+  let tab = $state("general");
+  $effect(() => {
+    if (open) tab = "general";
+  });
 
   const themes: { value: Theme; label: string }[] = [
     { value: "system", label: "Auto" },
@@ -78,7 +92,7 @@
     app.setKeepRunning(keepRunning).catch((error) => app.fail(error));
   }
 
-  // Kept by the system, not in Daybook's settings; null where it cannot be
+  // Kept by the system, not in Bydyk's settings; null where it cannot be
   // set (a development build), and then the choice is not offered.
   let startAtLogin = $state<boolean | null>(null);
   $effect(() => {
@@ -95,6 +109,60 @@
       .catch((error) => app.fail(error));
   }
 
+  // Backups: one a day by itself, one wherever the user likes on request,
+  // and the way back from either.
+  let backups = $state<Backups | null>(null);
+  let backingUp = $state(false);
+  /** The backup file picked to restore, while the user is asked to confirm. */
+  let restoring = $state<string | null>(null);
+  let confirmingRestore = $state(false);
+  // Only the file's name is shown; the folder would crowd the question.
+  let restoringName = $derived(restoring?.split(/[/\\]/).pop() ?? "");
+
+  function loadBackups() {
+    call(commands.backups())
+      .then((loaded) => (backups = loaded))
+      .catch((error) => app.fail(error));
+  }
+
+  $effect(() => {
+    if (open) loadBackups();
+  });
+
+  async function backUpNow() {
+    backingUp = true;
+    try {
+      const path = await call(commands.saveBackup());
+      if (path !== null) app.notify("Backup saved");
+    } catch (error) {
+      app.fail(error);
+    }
+    backingUp = false;
+  }
+
+  async function pickBackup() {
+    try {
+      const path = await call(commands.pickBackup());
+      if (path === null) return;
+      restoring = path;
+      confirmingRestore = true;
+    } catch (error) {
+      app.fail(error);
+    }
+  }
+
+  async function restore() {
+    if (restoring === null) return;
+    try {
+      await app.restoreBackup(restoring);
+      app.notify("Backup restored");
+      loadBackups();
+    } catch (error) {
+      app.fail(error);
+    }
+    restoring = null;
+  }
+
   function chooseTimeFormat(timeFormat: TimeFormat) {
     app.setTimeFormat(timeFormat).catch((error) => app.fail(error));
   }
@@ -109,145 +177,206 @@
       <Dialog.Title>Settings</Dialog.Title>
     </Dialog.Header>
 
-    <div class="field">
-      <span class="field-label">Theme</span>
-      <Segments value={app.settings.theme} options={themes} label="Theme" onchange={chooseTheme} />
-      <p class="hint">Auto follows your system's light or dark setting.</p>
-    </div>
-
-    <div class="field">
-      <span class="field-label">Text size</span>
-      <Segments
-        value={app.settings.textSize}
-        options={textSizes}
-        label="Text size"
-        onchange={chooseTextSize}
-      />
-      <p class="hint">Everything in the window grows or shrinks with the text.</p>
-    </div>
-
-    <div class="field">
-      <span class="field-label">Week starts on</span>
-      <Segments
-        value={app.settings.weekStart}
-        options={weekStarts}
-        label="Week starts on"
-        onchange={chooseWeekStart}
-      />
-      <p class="hint">The first column of the calendar and of the date picker.</p>
-    </div>
-
-    <div class="field">
-      <span class="field-label">Time format</span>
-      <Segments
-        value={app.settings.timeFormat}
-        options={timeFormats}
-        label="Time format"
-        onchange={chooseTimeFormat}
-      />
-      <p class="hint">
-        Half past three in the afternoon is
-        {app.settings.timeFormat === "twelveHour" ? "3:30 pm" : "15:30"}.
-      </p>
-    </div>
-
-    <label class="field">
-      <span class="field-label">Start working on tasks</span>
-      <NativeSelect.Root
-        class="w-full"
-        value={String(app.settings.leadDays)}
-        onchange={(event) => chooseLeadDays(Number(event.currentTarget.value))}
-      >
-        {#each leads as days (days)}
-          <NativeSelect.Option value={String(days)}>
-            {days === 0
-              ? "On the due day"
-              : `${days} ${days === 1 ? "day" : "days"} before they are due`}
-          </NativeSelect.Option>
+    <!-- One tab per subject, all the same height so the dialog does not
+         jump when another is picked. -->
+    <Tabs.Root bind:value={tab} class="min-h-[32rem] min-w-0 gap-5">
+      <Tabs.List class="w-full" aria-label="Settings sections">
+        {#each tabs as each (each.value)}
+          <Tabs.Trigger class="min-w-0 max-sm:px-1 max-sm:text-xs" value={each.value}>
+            {each.label}
+          </Tabs.Trigger>
         {/each}
-      </NativeSelect.Root>
-      <span class="hint">
-        From then until it is done, a task shows on today in the calendar. A task's own start date
-        wins over this.
-      </span>
-    </label>
+      </Tabs.List>
 
-    <div class="group-box">
-      <span class="field-label">Reminders</span>
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
-        <span>Without a time of day, remind at</span>
-        <TimeField
-          value={app.settings.reminderTime}
-          label="Time of day for reminders"
-          required
-          onchange={chooseReminderTime}
-        />
-      </div>
-      <p class="hint">
-        A task or an event that has a date but no time is reminded about at this time, on the day or
-        as many days before as its reminder says.
-      </p>
-      <div class="grid gap-1.5">
-        <span class="text-sm">Reminders set in one go</span>
-        <RemindersField
-          bind:value={() => app.settings.reminderPreset, chooseReminderPreset}
-          timed
-          quick={false}
-        />
-        <p class="hint">
-          A task or an event with a time offers to set all of these at once. With none, it does not
-          offer.
-        </p>
-      </div>
-      <label class="flex items-start gap-2 text-sm">
-        <Checkbox
-          class="mt-0.5"
-          checked={app.settings.keepRunning}
-          onCheckedChange={chooseKeepRunning}
-        />
-        <span>
-          Keep Daybook running when its window is closed
-          <span class="hint block">
-            Reminders only come while Daybook runs. Closed this way, it stays in the menu bar or
-            tray; quit it from there.
+      <Tabs.Content class="grid min-w-0 content-start gap-5" value="general">
+        <div class="field">
+          <span class="field-label">Theme</span>
+          <Segments
+            value={app.settings.theme}
+            options={themes}
+            label="Theme"
+            onchange={chooseTheme}
+          />
+          <p class="hint">Auto follows your system's light or dark setting.</p>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Text size</span>
+          <Segments
+            value={app.settings.textSize}
+            options={textSizes}
+            label="Text size"
+            onchange={chooseTextSize}
+          />
+          <p class="hint">Everything in the window grows or shrinks with the text.</p>
+        </div>
+      </Tabs.Content>
+
+      <Tabs.Content class="grid min-w-0 content-start gap-5" value="datetime">
+        <div class="field">
+          <span class="field-label">Week starts on</span>
+          <Segments
+            value={app.settings.weekStart}
+            options={weekStarts}
+            label="Week starts on"
+            onchange={chooseWeekStart}
+          />
+          <p class="hint">The first column of the calendar and of the date picker.</p>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Time format</span>
+          <Segments
+            value={app.settings.timeFormat}
+            options={timeFormats}
+            label="Time format"
+            onchange={chooseTimeFormat}
+          />
+          <p class="hint">
+            Half past three in the afternoon is
+            {app.settings.timeFormat === "twelveHour" ? "3:30 pm" : "15:30"}.
+          </p>
+        </div>
+
+        <div class="grid gap-1.5">
+          <ZoneField
+            value={zone}
+            label="Default time zone"
+            placeholder="None: times follow me"
+            onchange={saveZone}
+          />
+          <p class="hint" aria-live="polite">
+            {#if zone}
+              When you give a task or an event a time, it starts pinned to {zone}. You can change or
+              clear the zone each time.
+            {:else}
+              With no default, a time means that time wherever you are.
+            {/if}
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onclick={() => saveZone(systemZone)}>
+              Use {systemZone}
+            </Button>
+            {#if zone}
+              <Button variant="link" size="sm" onclick={() => saveZone("")}>None</Button>
+            {/if}
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Start working on tasks</span>
+          <NativeSelect.Root
+            class="w-full"
+            value={String(app.settings.leadDays)}
+            onchange={(event) => chooseLeadDays(Number(event.currentTarget.value))}
+          >
+            {#each leads as days (days)}
+              <NativeSelect.Option value={String(days)}>
+                {days === 0
+                  ? "On the due day"
+                  : `${days} ${days === 1 ? "day" : "days"} before they are due`}
+              </NativeSelect.Option>
+            {/each}
+          </NativeSelect.Root>
+          <span class="hint">
+            From then until it is done, a task shows on today in the calendar. A task's own start
+            date wins over this.
           </span>
-        </span>
-      </label>
-      {#if startAtLogin !== null}
-        <label class="flex items-start gap-2 text-sm">
-          <Checkbox class="mt-0.5" checked={startAtLogin} onCheckedChange={chooseStartAtLogin} />
-          <span>Start Daybook when I log in</span>
         </label>
-      {/if}
-    </div>
+      </Tabs.Content>
 
-    <div class="grid gap-1.5">
-      <ZoneField
-        value={zone}
-        label="Default time zone"
-        placeholder="None: times follow me"
-        onchange={saveZone}
-      />
-      <p class="hint" aria-live="polite">
-        {#if zone}
-          When you give a task or an event a time, it starts pinned to {zone}. You can change or
-          clear the zone each time.
-        {:else}
-          With no default, a time means that time wherever you are.
-        {/if}
-      </p>
-      <div class="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onclick={() => saveZone(systemZone)}>
-          Use {systemZone}
-        </Button>
-        {#if zone}
-          <Button variant="link" size="sm" onclick={() => saveZone("")}>None</Button>
-        {/if}
-      </div>
-    </div>
+      <Tabs.Content class="grid min-w-0 content-start gap-5" value="reminders">
+        <div class="grid gap-4">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+            <span>Without a time of day, remind at</span>
+            <TimeField
+              value={app.settings.reminderTime}
+              label="Time of day for reminders"
+              required
+              onchange={chooseReminderTime}
+            />
+          </div>
+          <p class="hint">
+            A task or an event that has a date but no time is reminded about at this time, on the
+            day or as many days before as its reminder says.
+          </p>
+          <div class="grid gap-1.5">
+            <span class="text-sm">Reminders set in one go</span>
+            <RemindersField
+              bind:value={() => app.settings.reminderPreset, chooseReminderPreset}
+              timed
+              quick={false}
+            />
+            <p class="hint">
+              A task or an event with a time offers to set all of these at once. With none, it does
+              not offer.
+            </p>
+          </div>
+          <label class="flex items-start gap-2 text-sm">
+            <Checkbox
+              class="mt-0.5"
+              checked={app.settings.keepRunning}
+              onCheckedChange={chooseKeepRunning}
+            />
+            <span>
+              Keep Bydyk running when its window is closed
+              <span class="hint block">
+                Reminders only come while Bydyk runs. Closed this way, it stays in the menu bar or
+                tray; quit it from there.
+              </span>
+            </span>
+          </label>
+          {#if startAtLogin !== null}
+            <label class="flex items-start gap-2 text-sm">
+              <Checkbox
+                class="mt-0.5"
+                checked={startAtLogin}
+                onCheckedChange={chooseStartAtLogin}
+              />
+              <span>Start Bydyk when I log in</span>
+            </label>
+          {/if}
+        </div>
+      </Tabs.Content>
+
+      <Tabs.Content class="grid min-w-0 content-start gap-5" value="backups">
+        <div class="grid gap-4">
+          <p class="text-sm" aria-live="polite">
+            {#if backups?.lastDaily}
+              Last automatic backup: {shortDate(backups.lastDaily, localToday())}.
+            {:else}
+              No automatic backup has been made yet.
+            {/if}
+          </p>
+          <p class="hint">
+            One is made each day Bydyk runs and the last seven are kept{backups
+              ? ` in ${backups.folder}`
+              : ""}. A backup is encrypted like the data itself: only this Bydyk, or one set up with
+            your recovery code, can read it.
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" disabled={backingUp} onclick={backUpNow}>
+              Back up now…
+            </Button>
+            <Button variant="outline" size="sm" onclick={pickBackup}>Restore from a backup…</Button>
+          </div>
+        </div>
+      </Tabs.Content>
+    </Tabs.Root>
 
     <Dialog.Footer>
       <Button onclick={() => (open = false)}>Done</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog
+  bind:open={confirmingRestore}
+  title="Restore this backup?"
+  confirmLabel="Restore"
+  onconfirm={restore}
+>
+  Everything in Bydyk now is replaced by what is in <strong>{restoringName}</strong>: tasks, events,
+  spaces, linked calendars and settings. What is here now is first saved to the backups folder, so
+  this can be undone by restoring that.
+</ConfirmDialog>

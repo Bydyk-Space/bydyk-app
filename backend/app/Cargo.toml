@@ -1,6 +1,6 @@
 [package]
 name = "app"
-description = "Daybook's Tauri shell: window, OS keychain and the command bridge around the engine."
+description = "Bydyk's Tauri shell: window, OS keychain and the command bridge around the engine."
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -13,9 +13,9 @@ workspace = true
 # Mobile builds load the shell as a library; desktop builds use the binary below.
 crate-type = ["staticlib", "cdylib", "rlib"]
 
-# The executable users see is called `daybook`, whatever the crate is called.
+# The executable users see is called `bydyk`, whatever the crate is called.
 [[bin]]
-name = "daybook"
+name = "bydyk"
 path = "src/main.rs"
 
 [build-dependencies]

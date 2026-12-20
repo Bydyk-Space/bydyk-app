@@ -20,18 +20,21 @@ use crate::changes::Writer;
 use crate::dates::{self, Due, Now};
 use crate::error::{Error, Result};
 use crate::ids::{INBOX_SPACE_ID, new_id};
-use crate::{reminders, spaces, tasks, text, trash};
+use crate::{reminders, spaces, tags, tasks, text, trash};
 
 const TABLE: &str = "events";
 const MAX_TITLE_CHARS: usize = 500;
 const MAX_LOCATION_CHARS: usize = 500;
 const MAX_NOTES_CHARS: usize = 100_000;
 
-const COLUMNS: &str = "e.id, e.space_id, e.title, e.notes, e.location,
+const COLUMNS: &str = concat!(
+    "e.id, e.space_id, e.title, e.notes, e.location,
      coalesce(e.start_date, ''), coalesce(e.end_date, ''), e.start_time, e.end_time, e.zone,
      e.event_type, e.conference_status,
      (SELECT count(*) FROM tasks t WHERE t.event_id = e.id AND t.deleted_at IS NULL),
-     e.reminders, e.cfp_date, e.cfp_time, e.cfp_zone";
+     e.reminders, e.cfp_date, e.cfp_time, e.cfp_zone, ",
+    tags::column!("e.id")
+);
 
 /// When an event happens, as entered.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,7 +146,11 @@ impl ConferenceStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     pub id: String,
+    /// The space it was added to. An event stays in its space.
     pub space_id: String,
+    /// The ids of its tags, in the order of the space's tags. At least one,
+    /// except on an event that has only half arrived from another device.
+    pub tags: Vec<String>,
     pub title: String,
     /// Plain text.
     pub notes: String,
@@ -174,6 +181,8 @@ pub struct NewEvent {
     pub title: String,
     /// Defaults to the Inbox.
     pub space_id: Option<String>,
+    /// Tags of that space. Left empty, the event gets the space's first tag.
+    pub tags: Vec<String>,
     pub when: When,
     pub location: Option<String>,
     /// Plain text.
@@ -194,7 +203,8 @@ pub struct EventEdit {
     pub title: String,
     pub notes: String,
     pub location: String,
-    pub space_id: String,
+    /// Tags of the event's space; at least one.
+    pub tags: Vec<String>,
     pub when: When,
     pub event_type: EventType,
     pub conference_status: ConferenceStatus,
@@ -275,6 +285,7 @@ impl When {
 struct Stored {
     id: String,
     space_id: String,
+    tags: Vec<String>,
     title: String,
     notes: String,
     location: String,
@@ -385,6 +396,65 @@ pub(crate) fn between(conn: &Connection, from: Date, to: Date, now: &Now) -> Res
     Ok(events)
 }
 
+/// A conference's CFP deadline, resolved for the user's zone.
+pub(crate) struct Deadline {
+    pub(crate) event: Event,
+    pub(crate) date: Date,
+    pub(crate) time: Option<Time>,
+    /// The deadline has gone by.
+    pub(crate) past: bool,
+}
+
+/// The CFP deadlines of live conferences that fall on the days `from..=to`
+/// in the user's zone.
+pub(crate) fn deadlines(
+    conn: &Connection,
+    from: Date,
+    to: Date,
+    now: &Now,
+) -> Result<Vec<Deadline>> {
+    // A pinned time can land a day away from the stored date, so the query
+    // takes a day's margin and the exact check is done on the resolved date.
+    let sql = format!(
+        "SELECT {COLUMNS} FROM events e
+          WHERE e.deleted_at IS NULL AND e.event_type = 'conference'
+            AND e.cfp_date >= ?1 AND e.cfp_date <= ?2"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let deadlines = statement
+        .query_map(
+            params![
+                dates::add_days(from, -1).to_string(),
+                dates::add_days(to, 1).to_string()
+            ],
+            stored,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter_map(|event| readable(event, now))
+        .filter_map(|seen| {
+            let cfp = seen.event.cfp.as_ref()?;
+            // A zone this system does not know: the date and time as entered.
+            let (date, time) = cfp.resolve(now.zone()).ok().or_else(|| {
+                let time = cfp.time.as_deref().and_then(|t| dates::parse_time(t).ok());
+                Some((dates::parse_date(&cfp.date).ok()?, time))
+            })?;
+            let past = match time {
+                Some(time) => date.at(time.hour(), time.minute(), 0, 0) <= now.civil(),
+                None => date < now.today(),
+            };
+            Some(Deadline {
+                event: seen.event,
+                date,
+                time,
+                past,
+            })
+        })
+        .filter(|deadline| deadline.date >= from && deadline.date <= to)
+        .collect();
+    Ok(deadlines)
+}
+
 /// Lists skip an event whose dates cannot be read (a row half-arrived from
 /// another device) instead of failing as a whole.
 fn readable(stored: Stored, now: &Now) -> Option<Seen> {
@@ -401,6 +471,7 @@ fn see(stored: Stored, now: &Now) -> Result<Seen> {
         event: Event {
             id: stored.id,
             space_id: stored.space_id,
+            tags: stored.tags,
             title: stored.title,
             notes: stored.notes,
             location: stored.location,
@@ -431,6 +502,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         id: row.get(0)?,
         space_id: row.get(1)?,
+        tags: tags::decode(row.get(17)?),
         title: row.get(2)?,
         notes: row.get(3)?,
         location: row.get(4)?,
@@ -528,6 +600,7 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Resu
             .filter(|(_, value)| !value.is_null()),
     );
     writer.set(TABLE, &id, &fields)?;
+    tags::start(writer, &id, space_id, &new.tags)?;
     Ok(id)
 }
 
@@ -551,9 +624,8 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &EventEdit) -> Res
     if location != current.location {
         fields.push(("location", json!(location)));
     }
-    if edit.space_id != current.space_id {
-        spaces::require_live(writer.tx(), &edit.space_id)?;
-        fields.push(("space_id", json!(edit.space_id)));
+    if edit.tags != current.tags {
+        tags::set(writer, id, &current.space_id, &edit.tags)?;
     }
     if edit.when != current.when {
         fields.extend(
@@ -649,9 +721,13 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
         .ok_or(Error::NotFound("event"))?;
 
     writer.set(TABLE, id, &trash::restored())?;
-    if !spaces::is_live(writer.tx(), &space_id)? {
+    let space_id = if spaces::is_live(writer.tx(), &space_id)? {
+        space_id
+    } else {
         writer.set(TABLE, id, &[("space_id", json!(INBOX_SPACE_ID))])?;
-    }
+        INBOX_SPACE_ID.to_string()
+    };
+    tags::fit(writer, id, &space_id)?;
     if let Some(deletion_id) = deletion_id {
         for task_id in tasks::deleted_together(writer.tx(), &deletion_id)? {
             tasks::restore(writer, &task_id)?;
@@ -830,7 +906,7 @@ mod tests {
             title: current.title.clone(),
             notes: current.notes.clone(),
             location: current.location.clone(),
-            space_id: current.space_id.clone(),
+            tags: current.tags.clone(),
             when: current.when.clone(),
             event_type: current.event_type,
             conference_status: current.conference_status,

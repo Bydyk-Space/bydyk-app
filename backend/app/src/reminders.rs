@@ -44,7 +44,7 @@ fn announce(app: &AppHandle, taken: &[Reminder]) {
     let (missed, due): (Vec<_>, Vec<_>) = taken.iter().partition(|reminder| reminder.missed);
     if !missed.is_empty() {
         log::info!(
-            "{} reminders came due while Daybook was not running",
+            "{} reminders came due while Bydyk was not running",
             missed.len()
         );
     }

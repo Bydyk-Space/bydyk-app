@@ -26,6 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
+use crate::backups;
 use crate::error::{Error, Result};
 
 #[derive(Debug)]
@@ -107,9 +108,20 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "task days",
         sql: include_str!("../migrations/0014_task_days.sql"),
     },
+    Migration {
+        version: 15,
+        name: "tags",
+        sql: include_str!("../migrations/0015_tags.sql"),
+    },
+    Migration {
+        version: 16,
+        name: "space icon",
+        sql: include_str!("../migrations/0016_space_icon.sql"),
+    },
 ];
 
 const BACKUPS_TO_KEEP: usize = 5;
+const BACKUP_PREFIX: &str = "bydyk-schema";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
@@ -176,45 +188,16 @@ pub fn schema_version(conn: &Connection) -> Result<u32> {
 }
 
 fn back_up(conn: &Connection, db_path: &Path, backup_dir: &Path, version: u32) -> Result<PathBuf> {
-    // Fold the write-ahead log into the main file so the copy is complete.
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-
     fs::create_dir_all(backup_dir)?;
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let target = backup_dir.join(format!("daybook-schema{version}-{millis}.db"));
-    fs::copy(db_path, &target)?;
+    let target = backup_dir.join(format!("{BACKUP_PREFIX}{version}-{millis}.db"));
+    backups::copy(conn, db_path, &target)?;
     log::info!("backed up the database to {}", target.display());
 
-    prune(backup_dir);
+    backups::keep_newest(backup_dir, BACKUP_PREFIX, BACKUPS_TO_KEEP);
     Ok(target)
-}
-
-/// Keeps the newest few backups. Failure here must not block an upgrade.
-fn prune(backup_dir: &Path) {
-    let Ok(entries) = fs::read_dir(backup_dir) else {
-        return;
-    };
-    let mut backups: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with("daybook-schema") && name.ends_with(".db")
-        })
-        .filter_map(|entry| {
-            let modified = entry.metadata().ok()?.modified().ok()?;
-            Some((modified, entry.path()))
-        })
-        .collect();
-    backups.sort();
-    let excess = backups.len().saturating_sub(BACKUPS_TO_KEEP);
-    for (_, path) in backups.into_iter().take(excess) {
-        if let Err(e) = fs::remove_file(&path) {
-            log::warn!("could not remove old backup {}: {e}", path.display());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -250,7 +233,7 @@ mod tests {
             }
         }
         fn db_path(&self) -> PathBuf {
-            self.dir.path().join("daybook.db")
+            self.dir.path().join("bydyk.db")
         }
         fn backups(&self) -> PathBuf {
             self.dir.path().join("backups")
@@ -279,6 +262,123 @@ mod tests {
         );
         assert_eq!(schema_version(&conn).expect("version"), 2);
         assert!(!fixture.backups().exists());
+    }
+
+    /// Rows of three text columns.
+    fn rows(conn: &Connection, sql: &str) -> Vec<[String; 3]> {
+        let mut statement = conn.prepare(sql).expect("prepare");
+        statement
+            .query_map([], |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]))
+            .expect("query")
+            .collect::<rusqlite::Result<_>>()
+            .expect("rows")
+    }
+
+    const INBOX: &str = "00000000-0000-7000-8000-000000000001";
+    const DEVICE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// A database as it was before tags (migration 15), with things in it.
+    fn before_tags(fixture: &Fixture) -> Connection {
+        let mut conn = fixture.open();
+        let before: Vec<Migration> = MIGRATIONS
+            .iter()
+            .filter(|m| m.version < 15)
+            .map(|m| Migration {
+                version: m.version,
+                name: m.name,
+                sql: m.sql,
+            })
+            .collect();
+        fixture.migrate(&mut conn, &before).expect("to 14");
+        conn.execute_batch(&format!(
+            "INSERT INTO local_settings (key, value) VALUES ('device_id', '{DEVICE}');
+             INSERT INTO spaces (id, name, color, position, created_at) VALUES
+                 ('work', 'Work', 'plum', 0, 10),
+                 ('home', 'Home', '', 1, 20),
+                 ('late', 'Late', 'slate', 2, 30);
+             INSERT INTO spaces (id, name, color, created_at, deleted_at)
+                 VALUES ('gone', 'Gone', 'sage', 40, 50);
+             INSERT INTO tasks (id, space_id, title) VALUES
+                 ('task-1', 'work', 'one'), ('task-2', '{INBOX}', 'two');
+             INSERT INTO events (id, space_id, title) VALUES ('event-1', 'home', 'three');
+             INSERT INTO feeds (id, space_id) VALUES ('feed-1', 'gone');
+             INSERT INTO changes (hlc, table_name, row_id, column_name, value) VALUES
+                 ('000000000001-0000-{DEVICE}', 'spaces', 'work', 'color', '\"plum\"'),
+                 ('000000000002-0000-{DEVICE}', 'spaces', 'work', 'name', '\"Work\"');"
+        ))
+        .expect("old data");
+        conn
+    }
+
+    #[test]
+    fn spaces_hand_their_color_to_a_first_tag_that_everything_in_them_gets() {
+        let fixture = Fixture::new();
+        let mut conn = before_tags(&fixture);
+        fixture
+            .migrate(&mut conn, MIGRATIONS)
+            .expect("to the latest");
+
+        // Chosen colors are kept. Spaces without one keep the color they
+        // were shown in: the first ones no live space had chosen, the Inbox
+        // before the others.
+        assert_eq!(
+            rows(
+                &conn,
+                "SELECT id || '=' || space_id, name, color FROM tags ORDER BY created_at"
+            ),
+            [
+                [&format!("{INBOX}={INBOX}"), "Inbox", "steel"],
+                ["work=work", "Work", "plum"],
+                ["home=home", "Home", "sage"],
+                ["late=late", "Late", "slate"],
+                ["gone=gone", "Gone", "sage"],
+            ]
+        );
+        assert_eq!(
+            rows(
+                &conn,
+                "SELECT id, item_id, tag_id FROM item_tags WHERE tagged = 1 ORDER BY id"
+            ),
+            [
+                ["event-1:home", "event-1", "home"],
+                ["feed-1:gone", "feed-1", "gone"],
+                ["task-1:work", "task-1", "work"],
+                [&format!("task-2:{INBOX}"), "task-2", INBOX],
+            ]
+        );
+
+        // Every new cell is in the change log once, under a stamp of this
+        // device that reads as one and is later than what was there.
+        let logged = rows(
+            &conn,
+            "SELECT hlc, row_id, column_name FROM changes
+              WHERE table_name IN ('tags', 'item_tags') ORDER BY hlc",
+        );
+        assert_eq!(logged.len(), 5 * 5 + 4 * 3);
+        for entry in &logged {
+            let hlc = crate::hlc::Hlc::parse(&entry[0]).expect("a clock stamp");
+            assert_eq!(hlc.device(), DEVICE);
+            assert!(hlc.millis() > 2);
+        }
+        assert_eq!(
+            rows(
+                &conn,
+                "SELECT value, row_id, column_name FROM changes
+                  WHERE table_name = 'tags' AND row_id = 'work' AND column_name = 'name'"
+            ),
+            [["\"Work\"", "work", "name"]]
+        );
+
+        // Spaces have no color any more, in the table or in the log.
+        assert!(conn.prepare("SELECT color FROM spaces").is_err());
+        let left: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM changes WHERE table_name = 'spaces'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(left, 1, "the name's entry stays");
     }
 
     #[test]

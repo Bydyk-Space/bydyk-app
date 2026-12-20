@@ -202,7 +202,7 @@ fn without_a_keychain_a_passphrase_protects_the_key() {
 #[test]
 fn the_recovery_code_can_be_saved_to_a_file_only_while_unlocked() {
     let machine = Machine::with_keychain();
-    let target = machine.dir.path().join("daybook-recovery-code.txt");
+    let target = machine.dir.path().join("bydyk-recovery-code.txt");
 
     let mut vault = machine.launch();
     assert!(matches!(
@@ -385,7 +385,7 @@ fn a_database_from_the_previous_version_is_upgraded_and_backed_up() {
 
     let machine = Machine::with_keychain();
     let data_dir = machine.dir.path().join("data");
-    let db_path = data_dir.join("daybook.db");
+    let db_path = data_dir.join("bydyk.db");
     let backups = data_dir.join("backups");
 
     // Build a schema-1 database by hand, as version 0.1.0 would have left it.

@@ -1,5 +1,5 @@
 //! Days with what is on them: tasks on their due date and on the day set to
-//! work on them, and Daybook's own events and those from calendar feeds on
+//! work on them, and Bydyk's own events and those from calendar feeds on
 //! every day they cover. The calendar's week and month views are both a run
 //! of these days, so they agree on which day something belongs to and in
 //! what order it shows.
@@ -11,7 +11,9 @@
 //! has passed counts as overdue there. Everything from a space that is
 //! switched off is left out.
 //!
-//! Order within a day:
+//! Order within a day, first for everything still ahead and then, below it,
+//! in the same order for what is settled (tasks that are done and one-day
+//! events that are over, which the calendar shows crossed out):
 //!
 //! 1. events that cover more than one day, each in its lane (see below);
 //! 2. one-day events with no start time, by title, own and feed events alike;
@@ -101,6 +103,17 @@ pub enum Entry {
         /// the same on each of its days in a week. A day that has an entry
         /// in a lane but none in the lanes before it leaves those empty.
         lane: Option<u32>,
+    },
+    /// The day a conference's call for proposals closes: a marker that
+    /// lasts the whole day, drawn like an event. It is the conference's own
+    /// CFP deadline, not something stored apart from it.
+    Deadline {
+        /// The conference.
+        event: Event,
+        /// `HH:MM` when the deadline has a time, in the user's zone.
+        time: Option<String>,
+        /// The deadline has gone by.
+        past: bool,
     },
     /// An event from a calendar feed on one of the days it covers. The other
     /// fields mean what they do for [`Entry::Event`].
@@ -219,6 +232,24 @@ fn days(
         });
     }
 
+    for deadline in events::deadlines(conn, from, to, now)?
+        .into_iter()
+        .filter(|deadline| !shown.hidden_spaces.contains(&deadline.event.space_id))
+    {
+        if let Some((_, entries)) = days.iter_mut().find(|(day, _)| *day == deadline.date) {
+            // Among the day's all-day events, whatever time it closes at.
+            let place = event_place(&deadline.event.title, &deadline.event.id, None);
+            entries.push((
+                place,
+                Entry::Deadline {
+                    event: deadline.event,
+                    time: deadline.time.map(dates::format_time),
+                    past: deadline.past,
+                },
+            ));
+        }
+    }
+
     for seen in feeds::between(conn, from, to, now)?
         .into_iter()
         .filter(|seen| !shown.hidden_spaces.contains(&seen.event.space_id))
@@ -271,6 +302,9 @@ fn put_tasks(
             }
             continue;
         }
+        // Due at a CFP deadline, the deadline has a marker of its own on
+        // its day and the task is not put there.
+        let at_cfp = seen.task.due_at_cfp;
         let due = seen.local.map(|(date, _)| date);
         let work = seen.work.map(|(date, _)| date);
         let mut put = |date: Date, place: Place, planned: bool, working: bool| {
@@ -287,11 +321,20 @@ fn put_tasks(
                 ));
             }
         };
+        if seen.task.completed {
+            // Done, a task sits on the day it was done and nowhere else,
+            // whenever it was due or meant to be worked on.
+            if let Some(done) = seen.completed_on {
+                put(done, task_place(seen, None), false, false);
+            }
+            continue;
+        }
         if let Some((date, time)) = seen.work {
             put(date, task_place(seen, time), true, false);
         }
         if let Some((date, time)) = seen.local
             && Some(date) != work
+            && !at_cfp
         {
             put(date, task_place(seen, time), false, false);
         }
@@ -299,7 +342,8 @@ fn put_tasks(
         let Some(nearest) = due.into_iter().chain(work).min() else {
             continue;
         };
-        if due != Some(today) && work != Some(today) && carried(seen, today, shown.lead_days) {
+        let due_today = due == Some(today) && !at_cfp;
+        if !due_today && work != Some(today) && carried(seen, today, shown.lead_days) {
             let place = Place {
                 group: WORKING_TASKS,
                 time: None,
@@ -321,7 +365,8 @@ fn in_order(mut days: Vec<(Date, Vec<(Place, Entry)>)>) -> Vec<Day> {
     }
     days.into_iter()
         .map(|(date, mut entries)| {
-            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            // What is still ahead comes before what is settled.
+            entries.sort_by(|(a, one), (b, other)| (settled(one), a).cmp(&(settled(other), b)));
             Day {
                 date: date.to_string(),
                 entries: entries.into_iter().map(|(_, entry)| entry).collect(),
@@ -330,14 +375,22 @@ fn in_order(mut days: Vec<(Date, Vec<(Place, Entry)>)>) -> Vec<Day> {
         .collect()
 }
 
-/// Whether a task of another day also sits on today: an open one from the
-/// day work on it starts until it is done, however far past its deadline
-/// that gets, and one whose day to work on it has passed; one done today for
-/// the rest of the day.
-fn carried(seen: &tasks::Seen, today: Date, lead_days: u32) -> bool {
-    if seen.task.completed {
-        return seen.completed_on == Some(today);
+/// Whether an entry is behind the user: a task done, or an event that is
+/// over. These are shown crossed out, below everything still ahead. An event
+/// of several days stays in its lane, so its days keep lining up.
+fn settled(entry: &Entry) -> bool {
+    match entry {
+        Entry::Task { task, .. } => task.completed,
+        Entry::Event { event, lane, .. } => event.past && lane.is_none(),
+        Entry::Deadline { past, .. } => *past,
+        Entry::External { event, lane, .. } => event.past && lane.is_none(),
     }
+}
+
+/// Whether an open task of another day also sits on today: from the day
+/// work on it starts until it is done, however far past its deadline that
+/// gets, and one whose day to work on it has passed.
+fn carried(seen: &tasks::Seen, today: Date, lead_days: u32) -> bool {
     let started = seen
         .local
         .is_some_and(|(due, _)| due < today || work_starts(seen, due, lead_days) <= today);

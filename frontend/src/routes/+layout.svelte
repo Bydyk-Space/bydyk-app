@@ -52,7 +52,7 @@
 
   /**
    * Keeps the webview's own right-click menu (Reload, Back and the like) away:
-   * tasks and events open Daybook's menu, and nothing else has one. Text
+   * tasks and events open Bydyk's menu, and nothing else has one. Text
    * being typed keeps the system menu for cut, copy, paste and spelling.
    */
   function noMenu(event: MouseEvent) {
@@ -79,7 +79,7 @@
 <ModeWatcher />
 
 {#if app.fatal}
-  <Stage title="Daybook can't start">
+  <Stage title="Bydyk can't start">
     <p class="error-note" role="alert">{app.fatal}</p>
     <p class="hint">Your data has not been changed.</p>
   </Stage>
@@ -107,7 +107,7 @@
       >
         Menu
       </Button>
-      <a href={resolve("/")} title="Calendar">Daybook</a>
+      <a href={resolve("/")} title="Calendar">Bydyk</a>
     </header>
 
     <div

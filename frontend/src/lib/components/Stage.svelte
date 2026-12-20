@@ -9,7 +9,7 @@
 <main class="grid min-h-full place-items-center p-6">
   <Card.Root class="w-full max-w-xl">
     <Card.Header>
-      <Card.Description>Daybook</Card.Description>
+      <Card.Description>Bydyk</Card.Description>
       <Card.Title class="text-xl">
         <h1>{title}</h1>
       </Card.Title>

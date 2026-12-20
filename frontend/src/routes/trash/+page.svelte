@@ -25,7 +25,7 @@
 </script>
 
 <svelte:head>
-  <title>Trash · Daybook</title>
+  <title>Trash · Bydyk</title>
 </svelte:head>
 
 <div class="page">

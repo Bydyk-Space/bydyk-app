@@ -90,7 +90,7 @@ fn edit_of(event: &Event) -> EventEdit {
         title: event.title.clone(),
         notes: event.notes.clone(),
         location: event.location.clone(),
-        space_id: event.space_id.clone(),
+        tags: event.tags.clone(),
         when: event.when.clone(),
         event_type: event.event_type,
         conference_status: event.conference_status,
@@ -139,6 +139,12 @@ fn lines(days: &[Day], date: &str) -> Vec<String> {
                 parts.join(" ")
             }
             Entry::External { event, .. } => format!("external: {}", event.title),
+            Entry::Deadline { event, time, past } => format!(
+                "CFP of {}{}{}",
+                event.title,
+                time.as_ref().map_or_default(|time| format!(" at {time}")),
+                if *past { " (past)" } else { "" }
+            ),
         })
         .collect()
 }
@@ -179,6 +185,7 @@ fn an_event_is_created_with_every_field_and_read_back() {
         .create_event(&NewEvent {
             title: "  Planning  ".into(),
             space_id: Some(work.clone()),
+            tags: Vec::new(),
             when: when("2026-12-16 14:00", "2026-12-16 15:30"),
             location: Some(" Room 4 ".into()),
             notes: Some("Bring the roadmap.".into()),
@@ -525,14 +532,15 @@ fn the_calendar_covers_the_days_asked_for_with_completed_tasks() {
 
     assert_eq!(lines(&calendar.days, "2026-11-30"), ["Trip (2/4)"]);
     assert_eq!(lines(&calendar.days, "2026-12-02"), ["Trip (4/4)"]);
-    assert_eq!(lines(&calendar.days, "2026-12-03"), ["open", "done"]);
-    // A task is always on its deadline day; before its start date that is
-    // the only place. The open task from 3 December is overdue, so it is
-    // also carried on today; so is the one completed today, for the day.
+    // An open task is always on its deadline day; before its start date
+    // that is the only place. The open task from 3 December is overdue, so
+    // it is also carried on today. The one that was done today is on today
+    // and no longer on the day it was due.
+    assert_eq!(lines(&calendar.days, "2026-12-03"), ["open"]);
     assert_eq!(lines(&calendar.days, "2026-12-30"), ["deferred"]);
     assert_eq!(
         lines(&calendar.days, "2026-12-14"),
-        ["open (working)", "done (working)"]
+        ["open (working)", "done"]
     );
 
     vault.set_now(Some(at("2026-12-25T09:00:00+02:00[Europe/Kyiv]")));
@@ -575,7 +583,18 @@ fn the_calendar_refuses_a_backwards_or_oversized_range() {
 fn editing_changes_every_field() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
-    let event = add_event(&mut vault, "Draft", None, when("2026-12-15", "2026-12-15"));
+    let talks = vault.create_tag(&work, "Talks", None).expect("tag");
+    let event = add_event(
+        &mut vault,
+        "Draft",
+        Some(&work),
+        when("2026-12-15", "2026-12-15"),
+    );
+    assert_eq!(
+        event.tags,
+        std::slice::from_ref(&work),
+        "the space's first tag"
+    );
 
     let edited = vault
         .update_event(
@@ -584,7 +603,7 @@ fn editing_changes_every_field() {
                 title: "RustConf".into(),
                 notes: "Hotel booked.".into(),
                 location: "Montreal".into(),
-                space_id: work.clone(),
+                tags: vec![work.clone(), talks.clone()],
                 when: when("2026-12-16", "2026-12-18"),
                 event_type: EventType::Conference,
                 conference_status: ConferenceStatus::Submitted,
@@ -597,7 +616,7 @@ fn editing_changes_every_field() {
     assert_eq!(edited.title, "RustConf");
     assert_eq!(edited.notes, "Hotel booked.");
     assert_eq!(edited.location, "Montreal");
-    assert_eq!(edited.space_id, work);
+    assert_eq!(edited.tags, [work, talks]);
     assert_eq!(edited.local.end_date, "2026-12-18");
     assert_eq!(edited.event_type, EventType::Conference);
     assert_eq!(edited.conference_status, ConferenceStatus::Submitted);
@@ -718,7 +737,7 @@ fn tasks_link_to_an_event_and_are_listed_with_it() {
     let edit = |task: &Task, event_id: Option<&str>| TaskEdit {
         title: task.title.clone(),
         notes: task.notes.clone(),
-        space_id: task.space_id.clone(),
+        tags: task.tags.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
         work: task.work.clone(),
@@ -940,7 +959,7 @@ fn task_edit_of(task: &Task) -> TaskEdit {
     TaskEdit {
         title: task.title.clone(),
         notes: task.notes.clone(),
-        space_id: task.space_id.clone(),
+        tags: task.tags.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
         work: task.work.clone(),
@@ -1107,4 +1126,95 @@ fn only_a_task_of_an_event_with_a_cfp_deadline_can_be_due_at_it() {
         vault.update_event(&meeting.id, &edit),
         Err(Error::Invalid(_))
     ));
+}
+
+#[test]
+fn a_cfp_deadline_is_a_marker_on_its_day_and_its_task_stays_where_it_was_done() {
+    let (_dir, mut vault) = vault();
+    let conference = vault
+        .create_event(&NewEvent {
+            title: "RustConf".into(),
+            when: when("2027-03-10", "2027-03-12"),
+            event_type: EventType::Conference,
+            // The end of 16 December anywhere on Earth: the 17th, 13:59, in Kyiv.
+            cfp: Some(cfp("2026-12-16")),
+            ..NewEvent::default()
+        })
+        .expect("create event");
+    let submit = vault
+        .create_task(&NewTask {
+            title: "Submit talk".into(),
+            event_id: Some(conference.id.clone()),
+            due_at_cfp: true,
+            ..NewTask::default()
+        })
+        .expect("create task");
+    let week = |vault: &Vault| {
+        vault
+            .calendar("2026-12-14", "2026-12-20")
+            .expect("calendar")
+            .days
+    };
+
+    // The deadline's day has the marker and not the task, which is worked
+    // on from today.
+    let days = week(&vault);
+    assert_eq!(lines(&days, "2026-12-14"), ["Submit talk (working)"]);
+    assert_eq!(lines(&days, "2026-12-17"), ["CFP of RustConf at 13:59"]);
+
+    // Done on Tuesday, it stays on Tuesday, also once Tuesday is over.
+    vault.set_now(Some(at("2026-12-15T11:00:00+02:00[Europe/Kyiv]")));
+    vault
+        .set_task_completed(&submit.id, true, None)
+        .expect("complete");
+    for now in [
+        "2026-12-15T12:00:00+02:00[Europe/Kyiv]",
+        "2026-12-16T09:00:00+02:00[Europe/Kyiv]",
+    ] {
+        vault.set_now(Some(at(now)));
+        let days = week(&vault);
+        assert_eq!(lines(&days, "2026-12-15"), ["Submit talk"]);
+        assert_eq!(lines(&days, "2026-12-16"), Vec::<String>::new());
+        assert_eq!(lines(&days, "2026-12-17"), ["CFP of RustConf at 13:59"]);
+    }
+
+    // Reopened, it is back on today; on the deadline's own day too, where
+    // the marker alone would not say there is still something to do.
+    vault
+        .set_task_completed(&submit.id, false, None)
+        .expect("reopen");
+    assert_eq!(lines(&week(&vault), "2026-12-15"), Vec::<String>::new());
+    assert_eq!(
+        lines(&week(&vault), "2026-12-16"),
+        ["Submit talk (working)"]
+    );
+    vault.set_now(Some(at("2026-12-17T09:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(
+        lines(&week(&vault), "2026-12-17"),
+        ["CFP of RustConf at 13:59", "Submit talk (working)"]
+    );
+
+    // Once the deadline has gone by the marker says so.
+    vault.set_now(Some(at("2026-12-17T14:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(
+        lines(&week(&vault), "2026-12-17"),
+        ["Submit talk (working)", "CFP of RustConf at 13:59 (past)"]
+    );
+
+    // A deadline without a time lasts its day; without one at all, or on
+    // an event that is no longer a conference, there is no marker.
+    let mut edit = edit_of(&conference);
+    edit.cfp = Some(Due {
+        date: "2026-12-18".into(),
+        time: None,
+        zone: None,
+    });
+    vault.update_event(&conference.id, &edit).expect("update");
+    let days = week(&vault);
+    assert_eq!(lines(&days, "2026-12-17"), ["Submit talk (working)"]);
+    assert_eq!(lines(&days, "2026-12-18"), ["CFP of RustConf"]);
+    edit.cfp = None;
+    vault.update_event(&conference.id, &edit).expect("update");
+    // The task keeps the date as its own and is an ordinary task again.
+    assert_eq!(lines(&week(&vault), "2026-12-18"), ["Submit talk"]);
 }

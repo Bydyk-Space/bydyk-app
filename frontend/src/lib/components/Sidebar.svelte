@@ -5,15 +5,14 @@
   import { app } from "#lib/app.svelte.ts";
   import type { Space } from "#lib/bindings.ts";
   import { drag } from "#lib/drag.svelte.ts";
-  import { tone } from "#lib/spaces.ts";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import SpaceDialog from "./SpaceDialog.svelte";
+  import SpaceIcon from "./SpaceIcon.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
   import { Button } from "./ui/button/index.ts";
-  import { Checkbox } from "./ui/checkbox/index.ts";
 
   let { onnavigate }: { onnavigate?: () => void } = $props();
 
@@ -138,19 +137,27 @@
           <span class="bg-ring pointer-events-none absolute inset-x-1 -bottom-px h-0.5 rounded-full"
           ></span>
         {/if}
-        <!-- The switch and the space's color in one: a dot filled with the
-             color while the space is shown, a hollow grey ring while it is
-             switched off. Still a checkbox to the keyboard and screen readers. -->
-        <Checkbox
-          class="mx-0.5 size-3 rounded-full border-[1.5px] shadow-none [&_svg]:hidden"
-          style={space.visible
-            ? `background-color: ${tone(space.color)}; border-color: ${tone(space.color)}`
-            : "background-color: transparent; border-color: var(--space-off)"}
-          checked={space.visible}
-          onCheckedChange={(visible) => setSpaceVisible(space.id, visible)}
+        <!-- The space's icon is also its switch in the calendar's filter:
+             drawn in full while the space is shown, faint while it is
+             switched off. A switch to the keyboard and screen readers. -->
+        <button
+          class={[
+            "focus-visible:ring-ring/50 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none focus-visible:ring-[3px]",
+            space.visible
+              ? "text-foreground hover:bg-muted"
+              : "text-muted-foreground hover:text-foreground opacity-35 hover:opacity-70",
+          ]}
+          type="button"
+          role="switch"
+          aria-checked={space.visible}
           aria-label={`Show ${space.name} in the calendar`}
-          title="Show in the calendar"
-        />
+          title={space.visible
+            ? "Shown in the calendar: click to hide"
+            : "Hidden from the calendar: click to show"}
+          onclick={() => setSpaceVisible(space.id, !space.visible)}
+        >
+          <SpaceIcon icon={space.icon} />
+        </button>
         <a
           class={[link, "min-w-0 flex-1"]}
           href={current(href) ? resolve("/") : resolve("/space/[id]", { id: space.id })}
@@ -183,7 +190,7 @@
       </li>
     {/each}
     <!-- Last in the list and fixed there: a space dragged onto it lands
-         after the last space. The bin sits where the spaces have their dot. -->
+         after the last space. The bin sits in a box the size of a space's icon switch, so it lines up with them. -->
     <li ondragover={dragOverTrash}>
       <a
         class="hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent flex items-center gap-1 rounded-md pl-1.5 aria-[current=page]:font-medium"
@@ -193,7 +200,9 @@
         title={current(resolve("/trash")) ? "Back to the calendar" : undefined}
         onclick={onnavigate}
       >
-        <Trash2Icon class="text-muted-foreground size-4" aria-hidden="true" />
+        <span class="flex size-6 shrink-0 items-center justify-center">
+          <Trash2Icon class="text-muted-foreground size-4" aria-hidden="true" />
+        </span>
         <span class="px-2 py-1.5">Trash</span>
       </a>
     </li>

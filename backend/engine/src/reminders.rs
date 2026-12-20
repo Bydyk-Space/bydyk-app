@@ -5,7 +5,7 @@
 //! reminded about that time and not about its deadline; a calendar feed carries one for all
 //! of its events. Nothing is scheduled ahead: the shell asks every few
 //! seconds what has come due ([`take`]), and each reminder is logged as it
-//! is handed out so it is given once. One that came due while Daybook was
+//! is handed out so it is given once. One that came due while Bydyk was
 //! not running is handed out as missed, to be listed instead of announced.
 //!
 //! An item with a date but no time is reminded about at a set time of day
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::dates::{self, LocalDue, Now};
 use crate::error::{Error, Result};
 use crate::settings::{self, TimeFormat};
-use crate::{events, feeds, tasks};
+use crate::{events, feeds, tags, tasks};
 
 /// The most reminders one task or event can have.
 pub const MAX_PER_ITEM: usize = 5;
@@ -72,13 +72,15 @@ pub struct Reminder {
     /// The task or event. For a feed's event, the feed.
     pub item_id: String,
     pub space_id: String,
+    /// The tags the item carries now.
+    pub tags: Vec<String>,
     pub title: String,
     /// When the task is due or the event starts, in the user's zone. Without
     /// a time for an item that has none.
     pub local: LocalDue,
     /// A line saying when, ready to show: "Due today at 15:00".
     pub summary: String,
-    /// It came due while Daybook was not running.
+    /// It came due while Bydyk was not running.
     pub missed: bool,
 }
 
@@ -148,7 +150,7 @@ pub fn take(conn: &Connection, now: &Now) -> Result<Vec<Reminder>> {
     for candidate in unlogged(conn, now)? {
         let missed = candidate.due_at < late;
         log(conn, &candidate, missed)?;
-        taken.push(reminder(&candidate, missed, time_format, now));
+        taken.push(reminder(conn, &candidate, missed, time_format, now)?);
     }
     conn.execute(
         "DELETE FROM reminder_log WHERE missed = 0 AND due_at < ?1",
@@ -157,7 +159,7 @@ pub fn take(conn: &Connection, now: &Now) -> Result<Vec<Reminder>> {
     Ok(taken)
 }
 
-/// The reminders that came due while Daybook was not running and have not
+/// The reminders that came due while Bydyk was not running and have not
 /// been dismissed, oldest first.
 pub fn missed(conn: &Connection, now: &Now) -> Result<Vec<Reminder>> {
     let time_format = settings::load(conn)?.time_format;
@@ -181,10 +183,9 @@ pub fn missed(conn: &Connection, now: &Now) -> Result<Vec<Reminder>> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows
-        .iter()
-        .map(|candidate| reminder(candidate, true, time_format, now))
-        .collect())
+    rows.iter()
+        .map(|candidate| reminder(conn, candidate, true, time_format, now))
+        .collect()
 }
 
 /// Marks every missed reminder as seen.
@@ -405,11 +406,18 @@ fn log(conn: &Connection, candidate: &Candidate, missed: bool) -> Result<()> {
 
 // ---------------------------------------------------------------- wording
 
-fn reminder(candidate: &Candidate, missed: bool, time_format: TimeFormat, now: &Now) -> Reminder {
+fn reminder(
+    conn: &Connection,
+    candidate: &Candidate,
+    missed: bool,
+    time_format: TimeFormat,
+    now: &Now,
+) -> Result<Reminder> {
     let (date, time) = local(candidate.starts_at, now);
     let time = (!candidate.all_day).then_some(time);
-    Reminder {
+    Ok(Reminder {
         kind: candidate.kind,
+        tags: tags::of(conn, &candidate.item_id)?,
         item_id: candidate.item_id.clone(),
         space_id: candidate.space_id.clone(),
         title: candidate.title.clone(),
@@ -419,7 +427,7 @@ fn reminder(candidate: &Candidate, missed: bool, time_format: TimeFormat, now: &
         },
         summary: summary(candidate, date, time, time_format, now),
         missed,
-    }
+    })
 }
 
 /// "Due today at 15:00", "Planned for today at 15:00", "Starts tomorrow",

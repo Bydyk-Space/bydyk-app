@@ -26,7 +26,7 @@ const CHECKSUM_LEN: usize = 3;
 const PAYLOAD_LEN: usize = KEY_LEN + CHECKSUM_LEN; // 35 bytes = 280 bits = 56 symbols exactly
 const CODE_LEN: usize = PAYLOAD_LEN * 8 / 5;
 const GROUP_LEN: usize = 4;
-const CHECKSUM_DOMAIN: &[u8] = b"daybook/v1/recovery-code";
+const CHECKSUM_DOMAIN: &[u8] = b"bydyk/v1/recovery-code";
 
 pub fn encode(key: &RootKey) -> String {
     let mut payload = [0u8; PAYLOAD_LEN];
@@ -101,17 +101,17 @@ pub fn decode(code: &str) -> Result<RootKey> {
 }
 
 /// The suggested name for a saved recovery code.
-pub const FILE_NAME: &str = "daybook-recovery-code.txt";
+pub const FILE_NAME: &str = "bydyk-recovery-code.txt";
 
 /// The text of a recovery-code file: the code and what it is for.
 pub fn document(code: &str) -> String {
     format!(
-        "Daybook recovery code\n\
+        "Bydyk recovery code\n\
          \n\
          {code}\n\
          \n\
-         This code unlocks your Daybook data. You need it if this computer's key is\n\
-         ever lost, and once on each new device. Daybook cannot recover it for you.\n\
+         This code unlocks your Bydyk data. You need it if this computer's key is\n\
+         ever lost, and once on each new device. Bydyk cannot recover it for you.\n\
          \n\
          Anyone who has this code can read your data, so keep this file somewhere\n\
          only you can reach, such as a password manager or an encrypted drive.\n"
@@ -211,7 +211,7 @@ mod tests {
         let key = RootKey::from_bytes([0u8; KEY_LEN]);
         assert_eq!(
             encode(&key),
-            "0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-19DR"
+            "0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-0000-000D-9D8M"
         );
     }
 

@@ -70,7 +70,7 @@
     {#if savedTo}
       Saved to {savedTo}. Anyone with that file can unlock your data, so keep it somewhere private.
     {:else}
-      Daybook can't recover this code for you.
+      Bydyk can't recover this code for you.
     {/if}
   </p>
 

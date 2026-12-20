@@ -23,5 +23,5 @@ CREATE TABLE reminder_log (
     starts_at INTEGER NOT NULL,           -- Unix milliseconds the item is due or starts
     all_day   INTEGER NOT NULL DEFAULT 0, -- the item has a date but no time
     due_at    INTEGER NOT NULL,           -- Unix milliseconds the reminder was for
-    missed    INTEGER NOT NULL DEFAULT 0  -- came due while Daybook was not running; not yet seen
+    missed    INTEGER NOT NULL DEFAULT 0  -- came due while Bydyk was not running; not yet seen
 ) STRICT, WITHOUT ROWID;

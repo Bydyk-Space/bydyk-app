@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "version": "0.1.0",
-  "description": "Daybook's Svelte user interface",
+  "description": "Bydyk's Svelte user interface",
   "private": true,
   "license": "MIT",
   "type": "module",

@@ -19,7 +19,7 @@ pub(crate) struct TestDb {
 impl TestDb {
     pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("daybook.db");
+        let path = dir.path().join("bydyk.db");
         let key = RootKey::from_bytes([5; KEY_LEN]).database_key();
         let mut conn = db::open(&path, &key).expect("open");
         migrations::migrate(&mut conn, &path, &dir.path().join("backups")).expect("migrate");

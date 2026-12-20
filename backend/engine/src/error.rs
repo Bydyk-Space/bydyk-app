@@ -14,7 +14,7 @@ pub enum Error {
     #[error("this key does not open the database")]
     WrongKey,
 
-    /// The linked SQLite library has no encryption support. Daybook refuses to
+    /// The linked SQLite library has no encryption support. Bydyk refuses to
     /// continue instead of writing a plain file.
     #[error("database encryption is not available in this build")]
     EncryptionUnavailable,
@@ -37,14 +37,14 @@ pub enum Error {
     #[error("system keychain error: {0}")]
     KeyStore(String),
 
-    #[error("Daybook is locked")]
+    #[error("Bydyk is locked")]
     Locked,
 
-    #[error("Daybook is already set up")]
+    #[error("Bydyk is already set up")]
     AlreadySetUp,
 
     #[error(
-        "this database was written by a newer version of Daybook (schema {found}, this version supports up to {supported})"
+        "this database was written by a newer version of Bydyk (schema {found}, this version supports up to {supported})"
     )]
     DatabaseTooNew { found: u32, supported: u32 },
 

@@ -3,7 +3,7 @@
   import { app } from "#lib/app.svelte.ts";
   import { openMenu } from "#lib/menu.svelte.ts";
   import { clock } from "#lib/clock.ts";
-  import SpaceMark from "./SpaceMark.svelte";
+  import TagMark from "./TagMark.svelte";
   import {
     conferenceStatusLabel,
     entryTime,
@@ -94,7 +94,7 @@
       oncontextmenu={showMenu}
     >
       <span class="flex items-center gap-1.5 text-xs tabular-nums">
-        <SpaceMark spaceId={event.spaceId} />
+        <TagMark tags={event.tags} />
         <span class={["truncate opacity-75", event.past && "line-through"]}>{when}</span>
       </span>
       <span class="block leading-5 font-medium wrap-anywhere">
@@ -124,9 +124,14 @@
       onclick={edit}
       oncontextmenu={showMenu}
     >
-      <SpaceMark spaceId={event.spaceId} class="self-center" />
+      <TagMark tags={event.tags} class="self-center" />
       {#if entry.starts}
-        <span class={["hidden font-normal tabular-nums md:inline", event.past && "line-through"]}>
+        <span
+          class={[
+            "hidden shrink-0 font-normal whitespace-nowrap tabular-nums md:inline",
+            event.past && "line-through",
+          ]}
+        >
           {clock(entry.starts)}
         </span>
       {/if}

@@ -167,7 +167,7 @@ pub struct Settings {
     /// The reminders the editors offer to set in one go, as minutes before,
     /// longest first. Empty when the user wants no such shortcut.
     pub reminder_preset: Vec<u32>,
-    /// Closing the window leaves Daybook running, so reminders keep coming.
+    /// Closing the window leaves Bydyk running, so reminders keep coming.
     pub keep_running: bool,
     /// IANA zone name offered for a task's or event's time when one is first set.
     /// `None` leaves the zone empty, so the time follows the user.
@@ -264,7 +264,7 @@ pub fn set_reminder_preset(conn: &Connection, minutes: &[u32]) -> Result<()> {
     set(conn, REMINDER_PRESET, &crate::reminders::encode(&cleaned))
 }
 
-/// Whether closing the window leaves Daybook running. It does unless turned off.
+/// Whether closing the window leaves Bydyk running. It does unless turned off.
 pub fn keep_running(conn: &Connection) -> Result<bool> {
     Ok(get(conn, KEEP_RUNNING)?.as_deref() != Some("no"))
 }

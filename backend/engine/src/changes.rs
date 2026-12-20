@@ -32,13 +32,28 @@ pub const SYNCED_TABLES: &[TableSpec] = &[
         name: "spaces",
         columns: &[
             "name",
-            "color",
+            "icon",
             "position",
             "created_at",
             "deleted_at",
             "deletion_id",
             "purged_at",
         ],
+    },
+    TableSpec {
+        name: "tags",
+        columns: &[
+            "space_id",
+            "name",
+            "color",
+            "position",
+            "created_at",
+            "deleted_at",
+        ],
+    },
+    TableSpec {
+        name: "item_tags",
+        columns: &["item_id", "tag_id", "tagged"],
     },
     TableSpec {
         name: "tasks",
@@ -288,7 +303,7 @@ mod tests {
     impl Device {
         fn new(id: &str) -> Self {
             let dir = tempfile::tempdir().expect("tempdir");
-            let path = dir.path().join("daybook.db");
+            let path = dir.path().join("bydyk.db");
             let key = RootKey::from_bytes([9; KEY_LEN]).database_key();
             let mut conn = db::open(&path, &key).expect("open");
             migrations::migrate(&mut conn, &path, &dir.path().join("backups")).expect("migrate");

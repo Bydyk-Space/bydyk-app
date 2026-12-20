@@ -31,5 +31,5 @@
   <Input type="password" autocomplete="new-password" bind:value={second} />
 </label>
 <p class="hint" aria-live="polite">
-  {problem ?? "You'll type this each time Daybook starts."}
+  {problem ?? "You'll type this each time Bydyk starts."}
 </p>

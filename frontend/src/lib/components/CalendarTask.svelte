@@ -3,7 +3,7 @@
   import { app } from "#lib/app.svelte.ts";
   import { clock } from "#lib/clock.ts";
   import { daysBetween, shortDate } from "#lib/dates.ts";
-  import { spaceTone } from "#lib/spaces.ts";
+  import { dotStyle, tagNames } from "#lib/tags.ts";
   import type { Task } from "#lib/bindings.ts";
   import { drag } from "#lib/drag.svelte.ts";
   import { openTaskMenu } from "#lib/menu.svelte.ts";
@@ -13,7 +13,7 @@
   // work on it, where it can be dragged to another day, or (`working`)
   // on each of its days if it repeats (`occurrence`), where the dot ticks
   // off that day alone, or carried on today while it is being worked on
-  // or overdue, where it says when it is due. A dot in the space's color
+  // or overdue, where it says when it is due. A dot in the colors of its tags
   // marks it, hollow while open and filled once done, when the title is
   // crossed out too. As a card (week view) the dot ticks it off in place and
   // the time or deadline sits above the title; as a chip (month view) it is
@@ -66,8 +66,19 @@
     if (daysLeft === null || !due) return null;
     // Done, there is no time left to count: say when it was due.
     if (task.completed) return `Due: ${shortDate(due, today)}`;
-    return daysLeft < 0 ? `Overdue: ${days(-daysLeft)}` : `Due: ${days(daysLeft)}`;
+    if (daysLeft < 0) return `Overdue: ${days(-daysLeft)}`;
+    // Only a task due at a CFP deadline is carried on the day it is due:
+    // that day has the deadline's marker, not the task.
+    if (daysLeft === 0)
+      return task.localDue?.time ? `Due: today, ${clock(task.localDue.time)}` : "Due: today";
+    return `Due: ${days(daysLeft)}`;
   });
+  /** Done, a task sits on the day it was done: the time it was due at may be another day's, so the due day is said in full. */
+  let doneBefore = $derived(
+    task.completed && !occurrence && task.localDue
+      ? `Due: ${shortDate(task.localDue.date, today)}`
+      : null,
+  );
   // The nearer the deadline, the warmer the line: red with a day to go or
   // overdue, orange within three days, yellow within five, gray beyond.
   let urgency = $derived.by(() => {
@@ -79,15 +90,20 @@
   // What a card says above the title: the time or the deadline, and the
   // event it belongs to.
   let detail = $derived(
-    [deadline ?? time, dueNote, task.eventTitle].filter((part) => part).join(" · "),
+    [deadline ?? doneBefore ?? time, dueNote, task.eventTitle].filter((part) => part).join(" · "),
   );
   let repeats = $derived(
-    task.repeat === "daily" ? "Every day" : task.repeat === "weekdays" ? "Weekdays" : null,
+    task.repeat
+      ? { daily: "Every day", weekdays: "Weekdays", weekly: "Every week" }[task.repeat]
+      : null,
   );
   let tooltip = $derived(
-    [task.title, repeats, deadline, dueNote, spaceName].filter((part) => part).join(" · "),
+    [task.title, repeats, deadline, dueNote, spaceName, tagNames(task.tags)]
+      .filter((part) => part)
+      .join(" · "),
   );
-  let color = $derived(spaceTone(task.spaceId));
+  // The dot wears the tags' colors: an outline while open, filled once done.
+  let dot = $derived(dotStyle(task.tags, task.completed));
   // Due at a conference's CFP deadline, it is the deadline that is moved, not the task.
   // The day to work on it is the task's own and can always be moved.
   // A repeating task has no one day to move.
@@ -126,7 +142,7 @@
         "relative size-2 rounded-full border-[1.5px] shadow-none after:absolute after:-inset-2 [&_svg]:hidden",
         detail ? "mt-1" : "mt-1.5",
       ]}
-      style={`border-color: ${color}; background-color: ${task.completed ? color : "transparent"}`}
+      style={dot}
       checked={task.completed}
       onCheckedChange={toggle}
       aria-label={task.completed ? `Mark ${task.title} as not done` : `Complete ${task.title}`}
@@ -176,12 +192,15 @@
     >
       <span
         class="size-2 shrink-0 self-center rounded-full border-[1.5px]"
-        style:border-color={color}
-        style:background-color={task.completed ? color : "transparent"}
+        style={dot}
         aria-hidden="true"
       ></span>
-      {#if time && !working}
-        <span class="text-muted-foreground hidden tabular-nums md:inline">{time}</span>
+      {#if time && !working && !doneBefore}
+        <span
+          class="text-muted-foreground hidden shrink-0 whitespace-nowrap tabular-nums md:inline"
+        >
+          {time}
+        </span>
       {/if}
       <span class="sr-only">{task.completed ? "Completed task:" : "Task:"}</span>
       <span class="truncate">{task.title}</span>

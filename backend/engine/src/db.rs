@@ -1,6 +1,6 @@
 //! Opening the encrypted database.
 //!
-//! Every database Daybook opens is encrypted with SQLCipher. There is no
+//! Every database Bydyk opens is encrypted with SQLCipher. There is no
 //! unencrypted mode and no fallback: if encryption is not available in the
 //! linked SQLite, or the key is wrong, opening fails.
 
@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn the_file_on_disk_is_encrypted() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("daybook.db");
+        let path = dir.path().join("bydyk.db");
         {
             let conn = open(&path, &key(1)).expect("open");
             conn.execute_batch(
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn reopens_with_the_same_key() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("daybook.db");
+        let path = dir.path().join("bydyk.db");
         {
             let conn = open(&path, &key(1)).expect("open");
             conn.execute_batch("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('hi');")
@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn refuses_the_wrong_key() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("daybook.db");
+        let path = dir.path().join("bydyk.db");
         {
             let conn = open(&path, &key(1)).expect("open");
             conn.execute_batch("CREATE TABLE notes (body TEXT);")

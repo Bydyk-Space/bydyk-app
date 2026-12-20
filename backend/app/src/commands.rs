@@ -10,11 +10,13 @@
 use std::sync::{Mutex, MutexGuard};
 
 use engine::agenda::Calendar;
+use engine::backups::Backups;
 use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
 use engine::feeds::{Feed, FeedEdit, NewFeed, Which};
 use engine::reminders::Reminder;
 use engine::settings::{Settings, TextSize, Theme, TimeFormat, WeekStart};
-use engine::spaces::{Color, Removed, Space};
+use engine::spaces::{Icon, Removed, Space};
+use engine::tags::Color;
 use engine::tasks::{NewTask, Task, TaskEdit};
 use engine::trash::Trash;
 use engine::{Status, Vault};
@@ -134,6 +136,73 @@ pub(crate) fn save_recovery_code(
     Ok(Some(path.display().to_string()))
 }
 
+/// Where the automatic backups are kept and how recent the newest is.
+#[tauri::command(async)]
+pub(crate) fn backups(state: State<'_, AppState>) -> CommandResult<Backups> {
+    Ok(state.vault().backups()?)
+}
+
+/// Asks where to save a backup and writes one there: the database as it is
+/// now, still encrypted. Returns the path, or `null` if the user cancelled.
+#[tauri::command(async)]
+pub(crate) fn save_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<String>> {
+    let name = state.vault().backup_file_name();
+    let Some(chosen) = app
+        .dialog()
+        .file()
+        .set_title("Save a backup")
+        .set_file_name(name)
+        .add_filter("Bydyk backup", &["db"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|e| engine::Error::Invalid(format!("that location can't be used: {e}")))?;
+
+    state.vault().back_up_to(&path)?;
+    log::info!("saved a backup where the user chose");
+    Ok(Some(path.display().to_string()))
+}
+
+/// Asks which backup file to restore. Returns its path, or `null` if the
+/// user cancelled. Nothing is restored yet; see [`restore_backup`].
+#[tauri::command(async)]
+pub(crate) fn pick_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<String>> {
+    let folder = state.vault().backup_dir();
+    let Some(chosen) = app
+        .dialog()
+        .file()
+        .set_title("Choose a backup to restore")
+        .set_directory(folder)
+        .add_filter("Bydyk backup", &["db"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|e| engine::Error::Invalid(format!("that file can't be used: {e}")))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// Replaces everything with the backup at `path`, after putting what is
+/// there now aside in the backups folder.
+#[tauri::command(async)]
+pub(crate) fn restore_backup(state: State<'_, AppState>, path: String) -> CommandResult<Status> {
+    let mut vault = state.vault();
+    vault.restore_backup(std::path::Path::new(&path))?;
+    log::info!("restored a backup");
+    Ok(vault.status())
+}
+
 /// Records that the user has saved the recovery code.
 #[tauri::command(async)]
 pub(crate) fn acknowledge_recovery_code(state: State<'_, AppState>) -> CommandResult<Status> {
@@ -153,30 +222,31 @@ pub(crate) fn report_frontend_error(message: String) {
 
 // ------------------------------------------------------------------ spaces
 
-/// Live spaces, the Inbox first, with their open-task and event counts.
+/// Live spaces, the Inbox first, with their tags and their open-task and
+/// event counts.
 #[tauri::command(async)]
 pub(crate) fn list_spaces(state: State<'_, AppState>) -> CommandResult<Vec<Space>> {
     Ok(state.vault().spaces()?)
 }
 
-/// Adds a space at the end of the list, in the given color or the first
-/// free one. Returns its id.
+/// Adds a space at the end of the list, with the given icon or a folder and
+/// a first tag named after it. Returns its id.
 #[tauri::command(async)]
 pub(crate) fn create_space(
     state: State<'_, AppState>,
     name: String,
-    color: Option<Color>,
+    icon: Option<Icon>,
 ) -> CommandResult<String> {
-    Ok(state.vault().create_space_colored(&name, color)?)
+    Ok(state.vault().create_space_with_icon(&name, icon)?)
 }
 
 #[tauri::command(async)]
-pub(crate) fn set_space_color(
+pub(crate) fn set_space_icon(
     state: State<'_, AppState>,
     id: String,
-    color: Color,
+    icon: Icon,
 ) -> CommandResult<()> {
-    Ok(state.vault().set_space_color(&id, color)?)
+    Ok(state.vault().set_space_icon(&id, icon)?)
 }
 
 #[tauri::command(async)]
@@ -219,6 +289,55 @@ pub(crate) fn set_space_visible(
     visible: bool,
 ) -> CommandResult<()> {
     Ok(state.vault().set_space_visible(&id, visible)?)
+}
+
+// -------------------------------------------------------------------- tags
+
+/// Adds a tag at the end of a space's tags, in the given color or the first
+/// free one. Returns its id.
+#[tauri::command(async)]
+pub(crate) fn create_tag(
+    state: State<'_, AppState>,
+    space_id: String,
+    name: String,
+    color: Option<Color>,
+) -> CommandResult<String> {
+    Ok(state.vault().create_tag(&space_id, &name, color)?)
+}
+
+/// Renames and recolors a tag.
+#[tauri::command(async)]
+pub(crate) fn update_tag(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+    color: Color,
+) -> CommandResult<()> {
+    Ok(state.vault().update_tag(&id, &name, color)?)
+}
+
+/// Moves a tag to sit just before `before` among its space's tags, or to
+/// the end when it is `null`. The first tag is what new items get.
+#[tauri::command(async)]
+pub(crate) fn move_tag(
+    state: State<'_, AppState>,
+    id: String,
+    before: Option<String>,
+) -> CommandResult<()> {
+    Ok(state.vault().move_tag(&id, before.as_deref())?)
+}
+
+/// Deletes a tag. Refused while it is the only tag of its space, or of any
+/// task, event or calendar feed.
+#[tauri::command(async)]
+pub(crate) fn delete_tag(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().delete_tag(&id)?)
+}
+
+/// Brings back a deleted tag, onto everything that carried it.
+#[tauri::command(async)]
+pub(crate) fn restore_tag(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(state.vault().restore_tag(&id)?)
 }
 
 // ------------------------------------------------------------------ agenda
@@ -460,7 +579,7 @@ pub(crate) fn trash(state: State<'_, AppState>) -> CommandResult<Trash> {
 
 // ---------------------------------------------------------------- reminders
 
-/// The reminders that came due while Daybook was not running and have not
+/// The reminders that came due while Bydyk was not running and have not
 /// been dismissed, oldest first.
 #[tauri::command(async)]
 pub(crate) fn missed_reminders(state: State<'_, AppState>) -> CommandResult<Vec<Reminder>> {
@@ -491,7 +610,7 @@ pub(crate) fn set_reminder_preset(
     Ok(state.vault().set_reminder_preset(&minutes)?)
 }
 
-/// Sets whether closing the window leaves Daybook running in the tray or
+/// Sets whether closing the window leaves Bydyk running in the tray or
 /// menu bar, so reminders keep coming.
 #[tauri::command(async)]
 pub(crate) fn set_keep_running(
@@ -501,7 +620,7 @@ pub(crate) fn set_keep_running(
     Ok(state.vault().set_keep_running(keep_running)?)
 }
 
-/// Whether Daybook starts when the user logs in. `null` where that cannot be
+/// Whether Bydyk starts when the user logs in. `null` where that cannot be
 /// set: a development build, which must not register itself with the system.
 #[tauri::command(async)]
 pub(crate) fn start_at_login(app: AppHandle) -> CommandResult<Option<bool>> {
@@ -514,7 +633,7 @@ pub(crate) fn start_at_login(app: AppHandle) -> CommandResult<Option<bool>> {
         .map_err(|e| CommandError::internal(format!("could not read the login setting: {e}")))
 }
 
-/// Makes Daybook start, or stop starting, when the user logs in. The system
+/// Makes Bydyk start, or stop starting, when the user logs in. The system
 /// keeps this, not the database. Returns the setting as it now is.
 #[tauri::command(async)]
 pub(crate) fn set_start_at_login(app: AppHandle, enabled: bool) -> CommandResult<Option<bool>> {

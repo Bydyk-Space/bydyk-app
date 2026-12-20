@@ -27,10 +27,10 @@
   }
 </script>
 
-<Stage title="Welcome to Daybook">
+<Stage title="Welcome to Bydyk">
   <form class="grid gap-4" onsubmit={setUp}>
     <p>
-      Daybook keeps everything in an encrypted file on this computer. Setting up creates the
+      Bydyk keeps everything in an encrypted file on this computer. Setting up creates the
       encryption key
       {#if needsPassphrase}
         and protects it with a passphrase you choose.
@@ -56,7 +56,7 @@
 
     <div class="flex justify-end">
       <Button type="submit" disabled={!ready || busy}>
-        {busy ? "Setting up…" : "Set up Daybook"}
+        {busy ? "Setting up…" : "Set up Bydyk"}
       </Button>
     </div>
   </form>

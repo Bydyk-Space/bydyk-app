@@ -10,7 +10,7 @@ use crate::keys::RootKey;
 
 pub trait KeyStore: Send {
     /// Whether a secure store exists on this system at all. When it does not
-    /// (for example a Linux session with no keyring service), Daybook falls
+    /// (for example a Linux session with no keyring service), Bydyk falls
     /// back to a passphrase-protected key file.
     fn is_available(&self) -> bool;
 

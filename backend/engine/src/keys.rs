@@ -17,9 +17,9 @@ pub const KEY_LEN: usize = 32;
 
 // These labels are part of the on-disk format. Changing one makes every
 // existing database (or synced record) unreadable.
-const HKDF_SALT: &[u8] = b"daybook/v1";
-const INFO_DATABASE: &[u8] = b"daybook/v1/database";
-const INFO_SYNC: &[u8] = b"daybook/v1/sync";
+const HKDF_SALT: &[u8] = b"bydyk/v1";
+const INFO_DATABASE: &[u8] = b"bydyk/v1/database";
+const INFO_SYNC: &[u8] = b"bydyk/v1/sync";
 
 pub struct RootKey([u8; KEY_LEN]);
 
@@ -150,11 +150,11 @@ mod tests {
         let root = RootKey::from_bytes([0u8; KEY_LEN]);
         assert_eq!(
             to_hex(root.database_key().as_bytes()),
-            "20207d46615aa00216006e0e93dcde4dee60c97da995ab09a425370e6f413921"
+            "bd1d47476d783b0ddf32ecc87daa45e3019177c414f104cad20d89d78415192b"
         );
         assert_eq!(
             to_hex(root.sync_key().as_bytes()),
-            "b189b7d3dd7671635bd4acb79057ba97dd290c3d8a474243eb8b5bff74af86e4"
+            "2187fdf3711d97683095a0be012544426e3f82222ee4d8f5fa07eff784506eaf"
         );
     }
 

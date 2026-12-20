@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may do. Daybook's own commands are always allowed; this only lists Tauri's built-in permissions.",
+  "description": "What the main window may do. Bydyk's own commands are always allowed; this only lists Tauri's built-in permissions.",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

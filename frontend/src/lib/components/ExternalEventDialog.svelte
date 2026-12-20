@@ -72,7 +72,7 @@
 
       <p class="hint">
         This event comes from a linked calendar and can't be changed here. Change it in the calendar
-        it belongs to; Daybook picks the change up when it next fetches it.
+        it belongs to; Bydyk picks the change up when it next fetches it.
       </p>
 
       <Dialog.Footer>

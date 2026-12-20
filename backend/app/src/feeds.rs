@@ -40,7 +40,7 @@ impl Fetcher {
         let config = Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .max_redirects(MAX_REDIRECTS)
-            .user_agent("Daybook")
+            .user_agent("Bydyk")
             .tls_config(tls)
             .build();
         Self {
@@ -175,14 +175,14 @@ mod tests {
     /// Fetches a public calendar over HTTPS with the system's TLS. Needs the
     /// network, so it is run by hand:
     /// `cargo test -p app -- --ignored fetches_a_public_calendar`.
-    /// Set `DAYBOOK_TEST_FEED_OUT` to a file path to keep what was fetched.
+    /// Set `BYDYK_TEST_FEED_OUT` to a file path to keep what was fetched.
     #[test]
     #[ignore = "needs the network"]
     fn fetches_a_public_calendar_over_https() {
         let url = "https://calendar.google.com/calendar/ical/en.usa%23holiday%40group.v.calendar.google.com/public/basic.ics";
         let body = Fetcher::new().fetch(url).expect("fetched");
         assert!(body.contains("BEGIN:VCALENDAR"), "not a calendar");
-        if let Ok(path) = std::env::var("DAYBOOK_TEST_FEED_OUT") {
+        if let Ok(path) = std::env::var("BYDYK_TEST_FEED_OUT") {
             std::fs::write(path, &body).expect("write");
         }
     }

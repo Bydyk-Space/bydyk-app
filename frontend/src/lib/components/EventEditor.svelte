@@ -6,10 +6,12 @@
   import { commands, type ConferenceStatus, type EventType, type Task } from "#lib/bindings.ts";
   import { addDays, addMinutes, daysBetween, localToday, minutesOf } from "#lib/dates.ts";
   import { conferenceStatuses, eventTypes } from "#lib/events.ts";
+  import { startingTags } from "#lib/tags.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import DateField from "./DateField.svelte";
   import RemindersField from "./RemindersField.svelte";
   import Segments from "./Segments.svelte";
+  import TagsField from "./TagsField.svelte";
   import TaskRow from "./TaskRow.svelte";
   import TimeField from "./TimeField.svelte";
   import { Button } from "./ui/button/index.ts";
@@ -28,6 +30,7 @@
 
   let title = $state("");
   let spaceId = $state("");
+  let tags = $state<string[]>([]);
   let eventType = $state<EventType>("other");
   let startDate = $state("");
   let endDate = $state("");
@@ -82,6 +85,7 @@
       const event = state.event;
       title = event.title;
       spaceId = event.spaceId;
+      tags = [...event.tags];
       eventType = event.eventType;
       startDate = event.when.startDate;
       endDate = event.when.endDate;
@@ -98,6 +102,7 @@
     } else {
       title = "";
       spaceId = state.spaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
+      tags = startingTags(spaceId);
       eventType = "other";
       startDate = state.date ?? localToday();
       endDate = startDate;
@@ -205,7 +210,7 @@
             title,
             notes,
             location,
-            spaceId,
+            tags,
             when,
             eventType,
             conferenceStatus,
@@ -215,6 +220,7 @@
         : await addEvent({
             title,
             spaceId,
+            tags,
             when,
             location: location || null,
             notes: notes || null,
@@ -241,7 +247,7 @@
 
   function newTask() {
     if (eventId === null) return;
-    app.taskEditor = { mode: "new", spaceId, date: null, eventId };
+    app.taskEditor = { mode: "new", spaceId, date: null, eventId, tags: [...tags] };
   }
 </script>
 
@@ -265,14 +271,7 @@
         <Input type="text" maxlength={500} required bind:value={title} />
       </label>
 
-      <label class="field">
-        <span class="field-label">Space</span>
-        <NativeSelect.Root class="w-full" bind:value={spaceId}>
-          {#each app.spaces as space (space.id)}
-            <NativeSelect.Option value={space.id}>{space.name}</NativeSelect.Option>
-          {/each}
-        </NativeSelect.Root>
-      </label>
+      <TagsField bind:spaceId bind:tags fixed={!adding} />
 
       <label class="field">
         <span class="field-label">Type</span>

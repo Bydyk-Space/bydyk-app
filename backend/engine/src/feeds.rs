@@ -1,5 +1,5 @@
 //! Calendar feeds: calendars kept somewhere else, subscribed to by address
-//! and shown read-only next to Daybook's own events.
+//! and shown read-only next to Bydyk's own events.
 //!
 //! Three things are stored:
 //!
@@ -22,7 +22,7 @@ use crate::dates::{self, Now};
 use crate::error::{Error, Result};
 use crate::events::{self, LocalWhen, Placement, When};
 use crate::ids::{INBOX_SPACE_ID, new_id};
-use crate::{ics, reminders, spaces, text, trash};
+use crate::{ics, reminders, spaces, tags, text, trash};
 
 const TABLE: &str = "feeds";
 const MAX_NAME_CHARS: usize = 80;
@@ -46,7 +46,10 @@ pub struct Feed {
     pub id: String,
     /// The user's name for it, else the calendar's own, else where it comes from.
     pub name: String,
+    /// The space it was added to. A feed stays in its space.
     pub space_id: String,
+    /// The ids of its tags, which its events are shown with; at least one.
+    pub tags: Vec<String>,
     /// The server the feed comes from. The full address is a secret and is
     /// not handed out.
     pub host: String,
@@ -108,6 +111,8 @@ pub struct NewFeed {
     pub name: Option<String>,
     /// Defaults to the Inbox.
     pub space_id: Option<String>,
+    /// Tags of that space. Left empty, the feed gets the space's first tag.
+    pub tags: Vec<String>,
     /// The user's email address in this calendar, to find their answers to
     /// invitations. Left empty, the calendar's owner is worked out.
     pub email: Option<String>,
@@ -121,7 +126,8 @@ pub struct NewFeed {
 #[serde(rename_all = "camelCase")]
 pub struct FeedEdit {
     pub name: String,
-    pub space_id: String,
+    /// Tags of the feed's space; at least one.
+    pub tags: Vec<String>,
     /// A new address, or `None` to keep the current one.
     pub url: Option<String>,
     /// The user's email address in this calendar; empty for none. A change
@@ -132,7 +138,7 @@ pub struct FeedEdit {
     pub reminder: Option<u32>,
 }
 
-/// An event from a feed. It cannot be changed in Daybook.
+/// An event from a feed. It cannot be changed in Bydyk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -143,6 +149,8 @@ pub struct ExternalEvent {
     pub feed_name: String,
     /// The feed's space.
     pub space_id: String,
+    /// The feed's tags.
+    pub tags: Vec<String>,
     pub title: String,
     pub location: String,
     /// The feed's description of the event, as plain text.
@@ -187,14 +195,15 @@ pub(crate) struct Seen {
 
 /// Live feeds in the order they were added.
 pub fn list(conn: &Connection, now: &Now) -> Result<Vec<Feed>> {
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare(concat!(
         "SELECT f.id, f.name, f.space_id, f.url, s.fetched_at, s.error,
                 (SELECT count(*) FROM feed_events e WHERE e.feed_id = f.id), f.email,
-                f.reminder_minutes
-           FROM feeds f LEFT JOIN feed_state s ON s.feed_id = f.id
+                f.reminder_minutes, ",
+        tags::column!("f.id"),
+        " FROM feeds f LEFT JOIN feed_state s ON s.feed_id = f.id
           WHERE f.deleted_at IS NULL
           ORDER BY f.created_at, f.id",
-    )?;
+    ))?;
     let feeds = statement
         .query_map([], |row| {
             let name: String = row.get(1)?;
@@ -206,6 +215,7 @@ pub fn list(conn: &Connection, now: &Now) -> Result<Vec<Feed>> {
                 id: row.get(0)?,
                 name: if name.is_empty() { host.clone() } else { name },
                 space_id: row.get(2)?,
+                tags: tags::decode(row.get(9)?),
                 host,
                 events: u32::try_from(events).unwrap_or(u32::MAX),
                 minutes_since_update: fetched_at.map(|at| {
@@ -278,14 +288,15 @@ pub(crate) fn between(
 ) -> Result<Vec<Seen>> {
     // A time given in UTC can land a day away from the stored date, so the
     // query takes a day's margin and the exact check is done after converting.
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare(concat!(
         "SELECT e.id, e.feed_id, f.name, f.url, f.space_id, e.title, e.location, e.notes,
                 e.start_date, e.end_date, e.start_time, e.end_time, e.zone, e.response,
-                e.uid, f.reminder_minutes
-           FROM feed_events e JOIN feeds f ON f.id = e.feed_id AND f.deleted_at IS NULL
+                e.uid, f.reminder_minutes, ",
+        tags::column!("f.id"),
+        " FROM feed_events e JOIN feeds f ON f.id = e.feed_id AND f.deleted_at IS NULL
           WHERE e.end_date >= ?1 AND e.start_date <= ?2
             AND (e.response IS NULL OR e.response <> 'declined')",
-    )?;
+    ))?;
     let rows = statement
         .query_map(
             params![
@@ -313,6 +324,7 @@ pub(crate) fn between(
                         feed_name
                     },
                     space_id: row.get(4)?,
+                    tags: tags::decode(row.get(16)?),
                     title: row.get(5)?,
                     location: row.get(6)?,
                     notes: row.get(7)?,
@@ -377,6 +389,7 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewFeed, now: &Now) -> Resul
         fields.push(("reminder_minutes", json!(minutes)));
     }
     writer.set(TABLE, &id, &fields)?;
+    tags::start(writer, &id, space_id, &new.tags)?;
     Ok(id)
 }
 
@@ -404,9 +417,8 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &FeedEdit) -> Resu
     if name != shown {
         fields.push(("name", json!(name)));
     }
-    if edit.space_id != current_space {
-        spaces::require_live(writer.tx(), &edit.space_id)?;
-        fields.push(("space_id", json!(edit.space_id)));
+    if edit.tags != tags::of(writer.tx(), id)? {
+        tags::set(writer, id, &current_space, &edit.tags)?;
     }
     if let Some(url) = &edit.url {
         let url = clean_url(url)?;
@@ -445,10 +457,13 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
         .optional()?
         .ok_or(Error::NotFound("feed"))?;
     writer.set(TABLE, id, &trash::restored())?;
-    if !spaces::is_live(writer.tx(), &space_id)? {
+    let space_id = if spaces::is_live(writer.tx(), &space_id)? {
+        space_id
+    } else {
         writer.set(TABLE, id, &[("space_id", json!(INBOX_SPACE_ID))])?;
-    }
-    Ok(())
+        INBOX_SPACE_ID.to_string()
+    };
+    tags::fit(writer, id, &space_id)
 }
 
 /// Takes what fetching a feed gave: the feed's text, or why it could not be

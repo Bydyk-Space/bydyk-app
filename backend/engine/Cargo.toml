@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-description = "Daybook's storage, rules and (later) sync. No UI and no Tauri dependency."
+description = "Bydyk's storage, rules and (later) sync. No UI and no Tauri dependency."
 publish = false
 version.workspace = true
 edition.workspace = true

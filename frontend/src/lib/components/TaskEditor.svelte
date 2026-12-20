@@ -4,10 +4,12 @@
   import { app, call, keepOpenForToast, type TaskEditorState } from "#lib/app.svelte.ts";
   import { clock } from "#lib/clock.ts";
   import { commands, type Event, type Repeat } from "#lib/bindings.ts";
-  import { localToday, shortDate } from "#lib/dates.ts";
+  import { localToday, shortDate, weekdayName } from "#lib/dates.ts";
   import { eventDates } from "#lib/events.ts";
+  import { startingTags } from "#lib/tags.ts";
   import DateField from "./DateField.svelte";
   import RemindersField from "./RemindersField.svelte";
+  import TagsField from "./TagsField.svelte";
   import TimeField from "./TimeField.svelte";
   import { Button } from "./ui/button/index.ts";
   import { Checkbox } from "./ui/checkbox/index.ts";
@@ -25,6 +27,7 @@
   let title = $state("");
   let notes = $state("");
   let spaceId = $state("");
+  let tags = $state<string[]>([]);
   let date = $state("");
   let time = $state("");
   let zone = $state("");
@@ -33,7 +36,7 @@
   let workDate = $state("");
   let workTime = $state("");
   let workZone = $state("");
-  /** Worked on anew each day from the day to work on it; "" for a task that does not repeat. */
+  /** Worked on anew on each of its days from the day to work on it; "" for a task that does not repeat. */
   let repeat = $state<Repeat | "">("");
   /** Minutes before the time to work on it, or else before it is due, that a reminder is given. */
   let reminders = $state<number[]>([]);
@@ -79,6 +82,7 @@
       title = task.title;
       notes = task.notes;
       spaceId = task.spaceId;
+      tags = [...task.tags];
       date = task.due?.date ?? "";
       time = task.due?.time ?? "";
       zone = task.due?.zone ?? "";
@@ -94,6 +98,7 @@
       title = "";
       notes = "";
       spaceId = state.spaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
+      tags = state.tags ?? startingTags(spaceId);
       date = state.date ?? "";
       time = "";
       zone = "";
@@ -175,7 +180,7 @@
         ? await saveTask(state.task.id, {
             title,
             notes,
-            spaceId,
+            tags,
             due,
             startDate: start,
             work,
@@ -187,6 +192,7 @@
         : await addTask({
             title,
             spaceId,
+            tags,
             due,
             startDate: start,
             work,
@@ -228,14 +234,7 @@
         <Input type="text" maxlength={500} required bind:value={title} />
       </label>
 
-      <label class="field">
-        <span class="field-label">Space</span>
-        <NativeSelect.Root class="w-full" bind:value={spaceId}>
-          {#each app.spaces as space (space.id)}
-            <NativeSelect.Option value={space.id}>{space.name}</NativeSelect.Option>
-          {/each}
-        </NativeSelect.Root>
-      </label>
+      <TagsField bind:spaceId bind:tags fixed={!adding} />
 
       <!-- Everything about when: the deadline, the time to work on it and
            the day work starts, each optional. -->
@@ -288,6 +287,9 @@
               <NativeSelect.Option value="">Does not repeat</NativeSelect.Option>
               <NativeSelect.Option value="daily">Every day</NativeSelect.Option>
               <NativeSelect.Option value="weekdays">Weekdays (Mon–Fri)</NativeSelect.Option>
+              <NativeSelect.Option value="weekly">
+                Every week on {weekdayName(workDate)}
+              </NativeSelect.Option>
             </NativeSelect.Root>
           {/if}
           {#if workDate && workTime}
@@ -295,8 +297,8 @@
           {/if}
           <p class="hint">
             {#if repeat}
-              The task shows on each day from this one, at this time if you set one, and is ticked
-              off day by day. A day that passes without it shows as missed.
+              The task shows on each of its days from this one, at this time if you set one, and is
+              ticked off day by day. A day that passes without it shows as missed.
             {:else}
               The task shows on this day in the calendar, at this time if you set one, as well as on
               its due day. With a day set, it can repeat.

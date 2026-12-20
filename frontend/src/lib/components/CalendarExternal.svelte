@@ -3,10 +3,10 @@
   import { openMenu } from "#lib/menu.svelte.ts";
   import { clock } from "#lib/clock.ts";
   import { entryTime, type ExternalEntry } from "#lib/events.ts";
-  import SpaceMark from "./SpaceMark.svelte";
+  import TagMark from "./TagMark.svelte";
 
   // An event from a calendar feed on one of its days. It is laid out like
-  // one of Daybook's own events but drawn as an outline, because it cannot
+  // one of Bydyk's own events but drawn as an outline, because it cannot
   // be changed here; clicking it shows its details.
   let {
     entry,
@@ -69,7 +69,7 @@
       oncontextmenu={showMenu}
     >
       <span class="flex items-center gap-1.5 text-xs tabular-nums">
-        <SpaceMark spaceId={event.spaceId} />
+        <TagMark tags={event.tags} />
         <span class={["text-muted-foreground truncate", event.past && "line-through"]}>{when}</span>
       </span>
       <span class="block leading-5 font-medium wrap-anywhere">
@@ -102,11 +102,11 @@
       onclick={() => (app.externalEvent = event)}
       oncontextmenu={showMenu}
     >
-      <SpaceMark spaceId={event.spaceId} class="self-center" />
+      <TagMark tags={event.tags} class="self-center" />
       {#if entry.starts}
         <span
           class={[
-            "text-muted-foreground hidden font-normal tabular-nums md:inline",
+            "text-muted-foreground hidden shrink-0 font-normal whitespace-nowrap tabular-nums md:inline",
             event.past && "line-through",
           ]}
         >

@@ -1,7 +1,7 @@
 //! Reading an iCalendar (`.ics`) feed into plain dated events.
 //!
 //! A feed describes a repeating event once, with a rule ("every Tuesday,
-//! except 3 March, and the one on the 10th moved to 15:00"). Daybook's own
+//! except 3 March, and the one on the 10th moved to 15:00"). Bydyk's own
 //! events do not repeat, so a feed is unfolded here into one [`Occurrence`]
 //! per date, and everything after this module deals in ordinary events.
 //!
@@ -310,7 +310,7 @@ fn response_of(component: &ICalendarComponent, me: &str) -> Option<Response> {
         Some(ICalendarParticipationStatus::Declined) => Response::Declined,
         Some(ICalendarParticipationStatus::Tentative) => Response::Tentative,
         // No status means no answer yet; the rarer ones (delegated and the
-        // task-only statuses) are not answers Daybook shows.
+        // task-only statuses) are not answers Bydyk shows.
         _ => Response::Pending,
     })
 }
@@ -387,7 +387,7 @@ mod tests {
 
     fn wrap(body: &str) -> String {
         format!(
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Daybook//Test//EN\r\nX-WR-CALNAME:Work calendar\r\n{}END:VCALENDAR\r\n",
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Bydyk//Test//EN\r\nX-WR-CALNAME:Work calendar\r\n{}END:VCALENDAR\r\n",
             body.trim_start().replace('\n', "\r\n")
         )
     }

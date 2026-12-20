@@ -49,7 +49,7 @@
   }
 </script>
 
-<Stage title={mode === "passphrase" ? "Unlock Daybook" : "Enter your recovery code"}>
+<Stage title={mode === "passphrase" ? "Unlock Bydyk" : "Enter your recovery code"}>
   <form class="grid gap-4" onsubmit={submit}>
     {#if mode === "passphrase"}
       <label class="field">
@@ -61,8 +61,8 @@
         {#if unlock === "passphrase"}
           The recovery code unlocks your data and lets you choose a new passphrase.
         {:else}
-          Daybook's key isn't in this computer's keychain. Your data is still here; the recovery
-          code you saved during setup unlocks it.
+          Bydyk's key isn't in this computer's keychain. Your data is still here; the recovery code
+          you saved during setup unlocks it.
         {/if}
       </p>
       <label class="field">

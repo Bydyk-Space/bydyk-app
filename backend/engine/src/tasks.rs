@@ -5,8 +5,8 @@
 //! overdue). Writes go through [`Writer`] one changed field at a time.
 //!
 //! A task can repeat: it is then worked on anew on each day from the day set
-//! to work on it, every day or on weekdays, up to its due date if it has
-//! one. Such a task is never completed for good: each of its days is ticked
+//! to work on it, every day, on weekdays or once a week, up to its due date
+//! if it has one. Such a task is never completed for good: each of its days is ticked
 //! off on its own, in a row of `task_days`.
 //!
 //! A task can be linked to one event. It stays an ordinary task; the link
@@ -25,18 +25,21 @@ use crate::dates::{self, Due, LocalDue, Now};
 use crate::error::{Error, Result};
 use crate::ids::{INBOX_SPACE_ID, new_id};
 use crate::order::{self, Placed};
-use crate::{events, reminders, spaces, text, trash};
+use crate::{events, reminders, spaces, tags, text, trash};
 
 const TABLE: &str = "tasks";
 const DAYS_TABLE: &str = "task_days";
 const MAX_TITLE_CHARS: usize = 500;
 const MAX_NOTES_CHARS: usize = 100_000;
-const COLUMNS: &str = "t.id, t.space_id, t.title, t.notes, t.due_date, t.due_time, t.due_zone,
+const COLUMNS: &str = concat!(
+    "t.id, t.space_id, t.title, t.notes, t.due_date, t.due_time, t.due_zone,
      t.start_date, t.completed_at, t.position,
      CASE WHEN t.space_id = '00000000-0000-7000-8000-000000000001' THEN -1
           ELSE coalesce(s.position, 0) END,
      t.event_id, e.title, t.reminders, t.due_at_cfp,
-     t.work_date, t.work_time, t.work_zone, t.repeat";
+     t.work_date, t.work_time, t.work_zone, t.repeat, ",
+    tags::column!("t.id")
+);
 // A link to an event that has been deleted reads as no link.
 const FROM: &str = "FROM tasks t
      LEFT JOIN spaces s ON s.id = t.space_id
@@ -51,6 +54,8 @@ pub enum Repeat {
     Daily,
     /// Monday to Friday.
     Weekdays,
+    /// Once a week, on the weekday of the first day.
+    Weekly,
 }
 
 impl Repeat {
@@ -58,6 +63,7 @@ impl Repeat {
         match self {
             Repeat::Daily => "daily",
             Repeat::Weekdays => "weekdays",
+            Repeat::Weekly => "weekly",
         }
     }
 
@@ -65,14 +71,17 @@ impl Repeat {
         match text {
             "daily" => Some(Repeat::Daily),
             "weekdays" => Some(Repeat::Weekdays),
+            "weekly" => Some(Repeat::Weekly),
             _ => None,
         }
     }
 
-    fn covers(self, day: Date) -> bool {
+    /// Whether a task that first repeats on `first` is worked on on `day`.
+    fn covers(self, first: Date, day: Date) -> bool {
         match self {
             Repeat::Daily => true,
             Repeat::Weekdays => !matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday),
+            Repeat::Weekly => day.weekday() == first.weekday(),
         }
     }
 }
@@ -86,7 +95,11 @@ impl Repeat {
 )]
 pub struct Task {
     pub id: String,
+    /// The space it was added to. A task stays in its space.
     pub space_id: String,
+    /// The ids of its tags, in the order of the space's tags. At least one,
+    /// except on a task that has only half arrived from another device.
+    pub tags: Vec<String>,
     pub title: String,
     /// Plain text.
     pub notes: String,
@@ -133,6 +146,8 @@ pub struct NewTask {
     pub title: String,
     /// Defaults to the Inbox.
     pub space_id: Option<String>,
+    /// Tags of that space. Left empty, the task gets the space's first tag.
+    pub tags: Vec<String>,
     pub due: Option<Due>,
     /// `YYYY-MM-DD`: the day work on the task starts. From then until it is
     /// done it shows on today in the calendar. Without one, work starts a
@@ -162,7 +177,8 @@ pub struct NewTask {
 pub struct TaskEdit {
     pub title: String,
     pub notes: String,
-    pub space_id: String,
+    /// Tags of the task's space; at least one.
+    pub tags: Vec<String>,
     pub due: Option<Due>,
     pub start_date: Option<String>,
     /// When the user means to work on it.
@@ -180,6 +196,7 @@ pub struct TaskEdit {
 struct Stored {
     id: String,
     space_id: String,
+    tags: Vec<String>,
     title: String,
     notes: String,
     due: Option<Due>,
@@ -339,6 +356,7 @@ fn see(stored: Stored, now: &Now) -> Seen {
         task: Task {
             id: stored.id,
             space_id: stored.space_id,
+            tags: stored.tags,
             title: stored.title,
             notes: stored.notes,
             local_due: local.map(local_due),
@@ -397,7 +415,7 @@ impl Seen {
                 date: day.to_string(),
                 ..work.clone()
             };
-            if repeat.covers(day)
+            if repeat.covers(first, day)
                 && let Some(local) = in_zone(&when, now)
                 && local.0 >= from
                 && local.0 <= to
@@ -465,10 +483,10 @@ fn select(conn: &Connection, sql: &str, params: impl rusqlite::Params) -> Result
 /// The latest day a repeating task is worked on that is not after `until`.
 fn latest_day(repeat: Repeat, work: &Due, until: Date) -> Option<Date> {
     let first = dates::parse_date(&work.date).ok()?;
-    // Weekdays are at most two days back from any day.
-    (0..3)
+    // No rule leaves more than six days between two of its days.
+    (0..7)
         .map(|back| dates::add_days(until, -back))
-        .find(|day| repeat.covers(*day))
+        .find(|day| repeat.covers(first, *day))
         .filter(|day| *day >= first)
 }
 
@@ -479,6 +497,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         id: row.get(0)?,
         space_id: row.get(1)?,
+        tags: tags::decode(row.get(19)?),
         title: row.get(2)?,
         notes: row.get(3)?,
         due: match due_date {
@@ -574,6 +593,7 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Resul
         fields.push(("reminders", json!(reminders::encode(&reminders))));
     }
     writer.set(TABLE, &id, &fields)?;
+    tags::start(writer, &id, space_id, &new.tags)?;
     Ok(id)
 }
 
@@ -600,12 +620,8 @@ pub(crate) fn update(writer: &mut Writer<'_>, id: &str, edit: &TaskEdit) -> Resu
     if edit.notes != current.notes {
         fields.push(("notes", json!(edit.notes)));
     }
-    if edit.space_id != current.space_id {
-        spaces::require_live(writer.tx(), &edit.space_id)?;
-        fields.push(("space_id", json!(edit.space_id)));
-        // A task that changes space joins the end of the new one.
-        let position = next_position(writer.tx(), &edit.space_id)?;
-        fields.push(("position", json!(position)));
+    if edit.tags != current.tags {
+        tags::set(writer, id, &current.space_id, &edit.tags)?;
     }
     // Due at the CFP deadline, the task takes the conference's, whatever the
     // form says.
@@ -778,7 +794,8 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
             ("space_id", json!(space_id)),
             ("position", json!(position)),
         ],
-    )
+    )?;
+    tags::fit(writer, id, &space_id)
 }
 
 /// The CFP deadline a task is to be due at: that of the event it belongs to.
@@ -918,7 +935,7 @@ mod tests {
         let unchanged = TaskEdit {
             title: current.title.clone(),
             notes: current.notes.clone(),
-            space_id: current.space_id.clone(),
+            tags: current.tags.clone(),
             due: current.due.clone(),
             start_date: current.start_date.clone(),
             work: current.work.clone(),

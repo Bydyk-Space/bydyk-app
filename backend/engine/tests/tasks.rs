@@ -66,7 +66,7 @@ fn edit_of(task: &Task) -> TaskEdit {
     TaskEdit {
         title: task.title.clone(),
         notes: task.notes.clone(),
-        space_id: task.space_id.clone(),
+        tags: task.tags.clone(),
         due: task.due.clone(),
         start_date: task.start_date.clone(),
         work: task.work.clone(),
@@ -115,7 +115,7 @@ fn day(vault: &Vault, date: &str) -> Vec<String> {
                     task.title.clone()
                 }
             }
-            Entry::Event { event, .. } => event.title.clone(),
+            Entry::Event { event, .. } | Entry::Deadline { event, .. } => event.title.clone(),
             Entry::External { event, .. } => event.title.clone(),
         })
         .collect()
@@ -144,17 +144,17 @@ fn the_calendar_puts_each_task_on_its_due_day() {
     // An overdue task stays on the day it was due.
     assert_eq!(day(&vault, "2026-12-07"), ["last week"]);
     assert_eq!(day(&vault, "2026-12-13"), ["yesterday"]);
-    // A completed task stays on its day too. Today also carries the open
-    // ones that are overdue or due within the week.
+    // A completed task stays on its day too, below everything still to do.
+    // Today also carries the open ones that are overdue or due within the week.
     assert_eq!(
         day(&vault, "2026-12-14"),
         [
             "today",
-            "done",
             "last week (working)",
             "yesterday (working)",
             "tomorrow (working)",
-            "in a week (working)"
+            "in a week (working)",
+            "done"
         ]
     );
     assert_eq!(day(&vault, "2026-12-15"), ["tomorrow"]);
@@ -171,7 +171,10 @@ fn the_calendar_puts_each_task_on_its_due_day() {
                 working: false,
                 ..
             } => Some((task.title.clone(), task.overdue)),
-            Entry::Task { .. } | Entry::Event { .. } | Entry::External { .. } => None,
+            Entry::Task { .. }
+            | Entry::Event { .. }
+            | Entry::Deadline { .. }
+            | Entry::External { .. } => None,
         })
         .filter(|(_, overdue)| *overdue)
         .collect();
@@ -303,32 +306,33 @@ fn an_open_task_sits_on_today_from_its_start_date_until_it_is_done() {
             "planned (working)"
         ]
     );
-    // Each stays on its deadline day as well, and nothing is carried on other days.
+    // Each open one stays on its deadline day as well, and nothing is
+    // carried on other days. The one done on the 13th is there, not on the
+    // 11th when it was due.
     assert_eq!(day(&vault, "2026-12-10"), ["late"]);
-    assert_eq!(day(&vault, "2026-12-11"), ["done late"]);
+    assert_eq!(day(&vault, "2026-12-11"), [] as [&str; 0]);
+    assert_eq!(day(&vault, "2026-12-13"), ["done late"]);
     assert_eq!(day(&vault, "2026-12-15"), [] as [&str; 0]);
     assert_eq!(day(&vault, "2026-12-18"), ["cfp"]);
     assert_eq!(day(&vault, "2026-12-26"), ["far", "planned"]);
 
-    // Done, it stays on today for the rest of the day and is gone the next.
+    // Done, it sits on the day it was done, below the rest, and stays
+    // there; it is no longer on the day it was due.
     vault
         .set_task_completed(&cfp.id, true, None)
         .expect("complete");
     assert_eq!(
         day(&vault, "2026-12-14"),
-        [
-            "today",
-            "late (working)",
-            "cfp (working)",
-            "planned (working)"
-        ]
+        ["today", "late (working)", "planned (working)", "cfp"]
     );
+    assert_eq!(day(&vault, "2026-12-18"), [] as [&str; 0]);
     vault.set_now(Some(at("2026-12-15T08:00:00+02:00[Europe/Kyiv]")));
     assert_eq!(
         day(&vault, "2026-12-15"),
         ["late (working)", "today (working)", "planned (working)"]
     );
-    assert_eq!(day(&vault, "2026-12-18"), ["cfp"]);
+    assert_eq!(day(&vault, "2026-12-14"), ["today", "cfp"]);
+    assert_eq!(day(&vault, "2026-12-18"), [] as [&str; 0]);
     vault.set_now(Some(at(NOW)));
 
     // A longer lead brings the far one in; a task's own start date is not affected.
@@ -338,20 +342,15 @@ fn an_open_task_sits_on_today_from_its_start_date_until_it_is_done() {
         [
             "today",
             "late (working)",
-            "cfp (working)",
             "far (working)",
-            "planned (working)"
+            "planned (working)",
+            "cfp"
         ]
     );
     assert_eq!(vault.set_lead_days(0).expect("set").lead_days, 0);
     assert_eq!(
         day(&vault, "2026-12-14"),
-        [
-            "today",
-            "late (working)",
-            "cfp (working)",
-            "planned (working)"
-        ]
+        ["today", "late (working)", "planned (working)", "cfp"]
     );
     assert!(matches!(vault.set_lead_days(61), Err(Error::Invalid(_))));
 
@@ -386,11 +385,12 @@ fn switching_a_space_off_removes_its_tasks_from_the_calendar() {
 }
 
 #[test]
-fn editing_changes_every_field_and_moving_space_joins_the_end() {
+fn editing_changes_every_field() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
+    let talks = vault.create_tag(&work, "Talks", None).expect("tag");
     add(&mut vault, "already in work", Some(&work), None);
-    let task = add(&mut vault, "draft", None, None);
+    let task = add(&mut vault, "draft", Some(&work), None);
 
     let edited = vault
         .update_task(
@@ -398,7 +398,7 @@ fn editing_changes_every_field_and_moving_space_joins_the_end() {
             &TaskEdit {
                 title: "  Write abstract  ".into(),
                 notes: "Use the **2025** talk as a base.".into(),
-                space_id: work.clone(),
+                tags: vec![talks.clone()],
                 due: due_at("2026-12-20", "17:00", Some("Europe/Kyiv")),
                 start_date: Some("2026-12-10".into()),
                 work: None,
@@ -412,7 +412,8 @@ fn editing_changes_every_field_and_moving_space_joins_the_end() {
 
     assert_eq!(edited.title, "Write abstract", "titles are trimmed");
     assert_eq!(edited.notes, "Use the **2025** talk as a base.");
-    assert_eq!(edited.space_id, work);
+    assert_eq!(edited.space_id, work, "a task stays in its space");
+    assert_eq!(edited.tags, [talks]);
     assert_eq!(edited.start_date.as_deref(), Some("2026-12-10"));
     assert_eq!(
         edited.due,
@@ -422,7 +423,6 @@ fn editing_changes_every_field_and_moving_space_joins_the_end() {
         titles(&vault.space_tasks(&work, false).expect("tasks")),
         ["already in work", "Write abstract"]
     );
-    assert_eq!(vault.space_tasks(INBOX_SPACE_ID, false).expect("tasks"), []);
 
     // Clearing the due date clears the time and zone with it.
     let mut edit = edit_of(&edited);
@@ -441,6 +441,7 @@ fn a_task_can_be_created_with_every_field_at_once() {
         .create_task(&NewTask {
             title: "Prepare slides".into(),
             space_id: Some(work.clone()),
+            tags: Vec::new(),
             due: due_at("2026-12-18", "09:00", None),
             start_date: Some("2026-12-16".into()),
             work: due_at("2026-12-17", "14:00", None),
@@ -704,57 +705,32 @@ fn restoring_a_task_whose_space_is_gone_puts_it_in_the_inbox() {
 }
 
 #[test]
-fn each_space_has_a_color_of_its_own_until_they_run_out() {
-    use engine::spaces::Color;
+fn a_space_has_an_icon_that_can_be_chosen() {
+    use engine::spaces::Icon;
     let (_dir, mut vault) = vault();
-    let colors = |vault: &Vault| -> Vec<(String, Color)> {
+    let work = vault.create_space("Work").expect("space");
+    let home = vault
+        .create_space_with_icon("Home", Some(Icon::House))
+        .expect("space");
+    let icons = |vault: &Vault| -> Vec<Icon> {
         vault
             .spaces()
             .expect("spaces")
             .into_iter()
-            .map(|space| (space.name, space.color))
+            .map(|space| space.icon)
             .collect()
     };
+    // Until one is chosen: the inbox for the Inbox, a folder for the others.
+    assert_eq!(icons(&vault), [Icon::Inbox, Icon::Folder, Icon::House]);
 
-    // The Inbox was never given a color, so it shows in the first one.
-    assert_eq!(colors(&vault), [("Inbox".to_string(), Color::Slate)]);
-
-    // New spaces take the next free color, or the one asked for.
-    let work = vault.create_space("Work").expect("space");
+    vault.set_space_icon(&work, Icon::Briefcase).expect("icon");
     vault
-        .create_space_colored("Home", Some(Color::Plum))
-        .expect("space");
-    vault.create_space("Talks").expect("space");
-    assert_eq!(
-        colors(&vault),
-        [
-            ("Inbox".to_string(), Color::Slate),
-            ("Work".to_string(), Color::Steel),
-            ("Home".to_string(), Color::Plum),
-            ("Talks".to_string(), Color::Sage),
-        ]
-    );
-
-    // Taking the Inbox's color moves the Inbox, which has none of its own, on.
-    vault.set_space_color(&work, Color::Slate).expect("color");
-    assert_eq!(
-        colors(&vault).get(..2),
-        Some(
-            [
-                ("Inbox".to_string(), Color::Steel),
-                ("Work".to_string(), Color::Slate)
-            ]
-            .as_slice()
-        )
-    );
-
-    // With every color taken they are handed out again.
-    for n in 0..12 {
-        vault.create_space(&format!("Extra {n}")).expect("space");
-    }
-    assert_eq!(colors(&vault).len(), 16);
+        .set_space_icon(INBOX_SPACE_ID, Icon::Star)
+        .expect("icon");
+    assert_eq!(icons(&vault), [Icon::Star, Icon::Briefcase, Icon::House]);
+    assert_eq!(vault.spaces().expect("spaces")[2].id, home);
     assert!(matches!(
-        vault.set_space_color("0193b2c4-d5e6-7000-8000-00000000dead", Color::Clay),
+        vault.set_space_icon("0193b2c4-d5e6-7000-8000-00000000dead", Icon::Flag),
         Err(Error::NotFound("space"))
     ));
 }
@@ -1099,4 +1075,90 @@ fn repeating_needs_a_day_to_work_on_and_stopping_it_leaves_an_ordinary_task() {
     assert!(!plain.completed);
     assert_eq!(day(&vault, "2026-12-14"), ["stretch (planned)"]);
     assert_eq!(day(&vault, "2026-12-15"), [] as [&str; 0]);
+}
+
+#[test]
+fn a_task_repeating_every_week_shows_on_the_weekday_it_started_on() {
+    let (_dir, mut vault) = vault();
+    // Today is Monday the 14th. From Wednesday the 9th, weekly, until the 16th.
+    let review = repeating(
+        &mut vault,
+        "review",
+        Repeat::Weekly,
+        due_at("2026-12-09", "16:00", None),
+        due("2026-12-16"),
+    );
+    assert_eq!(review.repeat, Some(Repeat::Weekly));
+
+    assert_eq!(day(&vault, "2026-12-09"), ["review (missed)"]);
+    for other in ["2026-12-10", "2026-12-14", "2026-12-15", "2026-12-17"] {
+        assert_eq!(day(&vault, other), [] as [&str; 0], "{other}");
+    }
+    assert_eq!(day(&vault, "2026-12-16"), ["review (open)"]);
+    assert_eq!(day(&vault, "2026-12-23"), [] as [&str; 0]);
+
+    // Between two of its days, it is as done as the last one was.
+    assert!(!vault.task(&review.id).expect("task").completed);
+    vault
+        .set_task_completed(&review.id, true, Some("2026-12-09"))
+        .expect("complete");
+    assert!(vault.task(&review.id).expect("task").completed);
+    assert_eq!(day(&vault, "2026-12-09"), ["review (done)"]);
+
+    // On its next day it is open again.
+    vault.set_now(Some(at("2026-12-16T10:00:00+02:00[Europe/Kyiv]")));
+    assert!(!vault.task(&review.id).expect("task").completed);
+}
+
+#[test]
+fn what_is_done_sits_below_what_is_still_to_do() {
+    let (_dir, mut vault) = vault();
+    let early = add(
+        &mut vault,
+        "early",
+        None,
+        due_at("2026-12-16", "08:00", None),
+    );
+    add(
+        &mut vault,
+        "late",
+        None,
+        due_at("2026-12-16", "18:00", None),
+    );
+    let first = add(&mut vault, "first", None, due("2026-12-16"));
+    add(&mut vault, "second", None, due("2026-12-16"));
+    assert_eq!(
+        day(&vault, "2026-12-16"),
+        ["early", "late", "first", "second"]
+    );
+
+    // Done on the day they are due, they stay on it.
+    vault.set_now(Some(at("2026-12-16T07:00:00+02:00[Europe/Kyiv]")));
+    vault
+        .set_task_completed(&early.id, true, None)
+        .expect("complete");
+    vault
+        .set_task_completed(&first.id, true, None)
+        .expect("complete");
+    // Those done keep their order among themselves.
+    assert_eq!(
+        day(&vault, "2026-12-16"),
+        ["late", "second", "early", "first"]
+    );
+
+    // Reopened, a task is back in its place.
+    vault
+        .set_task_completed(&early.id, false, None)
+        .expect("reopen");
+    assert_eq!(
+        day(&vault, "2026-12-16"),
+        ["early", "late", "second", "first"]
+    );
+
+    // An overdue task is not done: on its day it stays where it was.
+    vault.set_now(Some(at("2026-12-17T10:00:00+02:00[Europe/Kyiv]")));
+    assert_eq!(
+        day(&vault, "2026-12-16"),
+        ["early", "late", "second", "first"]
+    );
 }

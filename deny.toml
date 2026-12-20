@@ -2,7 +2,7 @@
 # compatibility and where it comes from. Run with `cargo deny check`.
 
 [graph]
-# The platforms Daybook ships on. Dependencies for other targets are ignored.
+# The platforms Bydyk ships on. Dependencies for other targets are ignored.
 targets = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",

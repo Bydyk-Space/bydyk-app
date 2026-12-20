@@ -78,6 +78,7 @@ fn subscribe(vault: &mut Vault, name: Option<&str>, space: Option<&str>) -> Feed
             url: URL.into(),
             name: name.map(Into::into),
             space_id: space.map(Into::into),
+            tags: Vec::new(),
             email: None,
             reminder: None,
         })
@@ -117,7 +118,7 @@ fn day(vault: &Vault, date: &str) -> Vec<String> {
                     task.title.clone()
                 }
             }
-            Entry::Event { event, .. } => event.title.clone(),
+            Entry::Event { event, .. } | Entry::Deadline { event, .. } => event.title.clone(),
             Entry::External {
                 event,
                 day,
@@ -228,12 +229,12 @@ fn fetched_events_show_in_the_calendar_in_local_time() {
     );
 
     // Monday: the standup at 09:30 Kyiv time, and the call at 16:00 UTC,
-    // which is 18:00 in Kyiv.
+    // which is 18:00 in Kyiv. At 10:00 the standup is over, so it comes last.
     assert_eq!(
         day(&vault, "2026-12-14"),
         [
-            "[Team calendar] Standup from 09:30 to 09:45",
             "[Team calendar] Customer call from 18:00 to 18:30",
+            "[Team calendar] Standup from 09:30 to 09:45",
         ]
     );
     // The offsite covers Tuesday to Thursday; Wednesday's standup is skipped.
@@ -283,11 +284,12 @@ fn feed_events_sit_in_the_days_order_with_own_events_and_tasks() {
 
     assert_eq!(
         day(&vault, "2026-12-14"),
+        // In time order, with the standup, over by now, below the rest.
         [
-            "[Work] Standup from 09:30 to 09:45",
             "Send notes",
             "Lunch",
             "[Work] Customer call from 18:00 to 18:30",
+            "[Work] Standup from 09:30 to 09:45",
         ]
     );
 }
@@ -368,10 +370,11 @@ fn a_feed_is_due_again_half_an_hour_after_the_last_try() {
 }
 
 #[test]
-fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
+fn a_feed_can_be_renamed_retagged_and_pointed_somewhere_else() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
-    let feed = subscribe(&mut vault, None, None);
+    let urgent = vault.create_tag(&work, "Urgent", None).expect("tag");
+    let feed = subscribe(&mut vault, None, Some(&work));
     vault.record_feed(&feed.id, Ok(WORK)).expect("record");
 
     // Saving the form as it is shown changes nothing.
@@ -381,7 +384,7 @@ fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
             &feed.id,
             &FeedEdit {
                 name: shown.name.clone(),
-                space_id: shown.space_id.clone(),
+                tags: shown.tags.clone(),
                 url: None,
                 email: String::new(),
                 reminder: None,
@@ -395,7 +398,7 @@ fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
             &feed.id,
             &FeedEdit {
                 name: "  Team  ".into(),
-                space_id: work.clone(),
+                tags: vec![urgent.clone()],
                 url: None,
                 email: String::new(),
                 reminder: None,
@@ -403,9 +406,10 @@ fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
         )
         .expect("update");
     assert_eq!(
-        (edited.name.as_str(), edited.space_id.as_str()),
-        ("Team", work.as_str())
+        (edited.name.as_str(), edited.tags.as_slice()),
+        ("Team", std::slice::from_ref(&urgent))
     );
+    assert_eq!(edited.space_id, work, "a feed stays in its space");
     assert!(
         edited.events > 0,
         "the address did not change, so the events stay"
@@ -417,7 +421,7 @@ fn a_feed_can_be_renamed_moved_and_pointed_somewhere_else() {
             &feed.id,
             &FeedEdit {
                 name: "Team".into(),
-                space_id: work,
+                tags: vec![urgent],
                 url: Some("https://other.example.org/team.ics".into()),
                 email: String::new(),
                 reminder: None,
@@ -490,7 +494,7 @@ fn the_users_answers_to_invitations_come_with_the_events() {
     // Another address shows from the next fetch on; none at all means no answers.
     let edit = |email: &str| FeedEdit {
         name: feed.name.clone(),
-        space_id: feed.space_id.clone(),
+        tags: feed.tags.clone(),
         url: None,
         email: email.into(),
         reminder: None,
@@ -532,7 +536,7 @@ fn a_space_has_a_calendar_of_its_own_even_when_switched_off() {
             .flat_map(|day| day.entries)
             .map(|entry| match entry {
                 Entry::Task { task, .. } => task.title,
-                Entry::Event { event, .. } => event.title,
+                Entry::Event { event, .. } | Entry::Deadline { event, .. } => event.title,
                 Entry::External { event, .. } => event.title,
             })
             .collect()
@@ -542,7 +546,7 @@ fn a_space_has_a_calendar_of_its_own_even_when_switched_off() {
     let day = "2026-12-14";
     assert_eq!(
         titles(vault.space_calendar(&work, day, day).expect("calendar")),
-        ["Standup", "Customer call"]
+        ["Customer call", "Standup"]
     );
     assert_eq!(
         titles(vault.space_calendar(&other, day, day).expect("calendar")),
@@ -666,11 +670,11 @@ fn a_removed_feed_is_erased_after_thirty_days_with_its_address_and_events() {
 
 /// Takes in a real feed saved to a file and prints what the calendar makes
 /// of it, for checking by eye against the calendar it came from. Run by hand:
-/// `DAYBOOK_TEST_FEED_FILE=/path/to/feed.ics cargo test -p engine --test feeds -- --ignored --nocapture`.
+/// `BYDYK_TEST_FEED_FILE=/path/to/feed.ics cargo test -p engine --test feeds -- --ignored --nocapture`.
 #[test]
 #[ignore = "needs a feed file"]
 fn a_real_feed_file_is_taken_in() {
-    let path = std::env::var("DAYBOOK_TEST_FEED_FILE").expect("DAYBOOK_TEST_FEED_FILE");
+    let path = std::env::var("BYDYK_TEST_FEED_FILE").expect("BYDYK_TEST_FEED_FILE");
     let text = std::fs::read_to_string(path).expect("read the file");
     let (_dir, mut vault) = vault();
     let feed = subscribe(&mut vault, None, None);

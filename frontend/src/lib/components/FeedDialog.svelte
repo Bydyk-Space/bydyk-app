@@ -4,6 +4,8 @@
   import { app, keepOpenForToast } from "#lib/app.svelte.ts";
   import type { Feed } from "#lib/bindings.ts";
   import { reminderLabel } from "#lib/reminders.ts";
+  import { startingTags } from "#lib/tags.ts";
+  import TagsField from "./TagsField.svelte";
   import { Button } from "./ui/button/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
   import { Input } from "./ui/input/index.ts";
@@ -20,6 +22,7 @@
   let url = $state("");
   let name = $state("");
   let spaceId = $state("");
+  let tags = $state<string[]>([]);
   let email = $state("");
   /** Minutes before each event that a reminder is given; "" for none. */
   let reminder = $state("");
@@ -34,6 +37,7 @@
         name = feed?.name ?? "";
         spaceId =
           feed?.spaceId ?? startSpaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
+        tags = feed ? [...feed.tags] : startingTags(spaceId);
         email = feed?.email ?? "";
         reminder = feed?.reminder == null ? "" : String(feed.reminder);
       });
@@ -58,7 +62,7 @@
     const saved = feed
       ? await saveFeed(feed.id, {
           name,
-          spaceId,
+          tags,
           url: url.trim() || null,
           email,
           reminder: minutes,
@@ -67,6 +71,7 @@
           url,
           name: name.trim() || null,
           spaceId,
+          tags,
           email: email.trim() || null,
           reminder: minutes,
         })) !== null;
@@ -99,10 +104,10 @@
         />
         <span class="hint">
           {#if feed}
-            Leave empty to keep the address. Daybook doesn't show it again once saved.
+            Leave empty to keep the address. Bydyk doesn't show it again once saved.
           {:else}
             The calendar's secret iCal address, starting with https:// or webcal://. Anyone who has
-            it can read the calendar, so Daybook keeps it in its encrypted database and doesn't show
+            it can read the calendar, so Bydyk keeps it in its encrypted database and doesn't show
             it again.
           {/if}
         </span>
@@ -113,15 +118,9 @@
         <Input type="text" maxlength={80} placeholder="The calendar's own name" bind:value={name} />
       </label>
 
-      <label class="field">
-        <span class="field-label">Space</span>
-        <NativeSelect.Root class="w-full" bind:value={spaceId}>
-          {#each app.spaces as space (space.id)}
-            <NativeSelect.Option value={space.id}>{space.name}</NativeSelect.Option>
-          {/each}
-        </NativeSelect.Root>
-        <span class="hint">The calendar's events show and hide with this space.</span>
-      </label>
+      <!-- The calendar's events show and hide with the space and are
+           marked with these tags. -->
+      <TagsField bind:spaceId bind:tags fixed={feed !== undefined} />
 
       <label class="field">
         <span class="field-label">Remind me</span>
@@ -150,7 +149,7 @@
           bind:value={email}
         />
         <span class="hint">
-          Meetings you declined are left out of the calendar. Daybook takes the guest invited to
+          Meetings you declined are left out of the calendar. Bydyk takes the guest invited to
           everything in this calendar to be you; fill this in only if it gets that wrong. The
           address is compared with the guest lists and not sent anywhere.
         </span>

@@ -10,11 +10,13 @@ import {
   type EventEdit,
   type Feed,
   type FeedEdit,
+  type Icon,
   type NewEvent,
   type NewFeed,
   type NewTask,
   type Space,
   type ConferenceStatus,
+  type Tag,
   type Task,
   type TaskEdit,
 } from "./bindings.ts";
@@ -179,17 +181,17 @@ export function refreshFeeds(id: string | null = null) {
 // ------------------------------------------------------------------ spaces
 
 /** Resolves to the new space's id, or null if it could not be created. */
-export async function createSpace(name: string, color: Color | null): Promise<string | null> {
+export async function createSpace(name: string, icon: Icon): Promise<string | null> {
   let id: string | null = null;
   await change(async () => {
-    id = await call(commands.createSpace(name, color));
+    id = await call(commands.createSpace(name, icon));
   });
   return id;
 }
 
-export function setSpaceColor(id: string, color: Color) {
+export function setSpaceIcon(id: string, icon: Icon) {
   return change(async () => {
-    await call(commands.setSpaceColor(id, color));
+    await call(commands.setSpaceIcon(id, icon));
   });
 }
 
@@ -228,5 +230,40 @@ export function restoreSpace(id: string) {
 export function setSpaceVisible(id: string, visible: boolean) {
   return change(async () => {
     await call(commands.setSpaceVisible(id, visible));
+  });
+}
+
+// -------------------------------------------------------------------- tags
+
+/** Adds a tag to a space, in the first color no tag has. */
+export function addTag(spaceId: string, name: string) {
+  return change(async () => {
+    await call(commands.createTag(spaceId, name, null));
+  });
+}
+
+export function saveTag(tag: Tag, name: string, color: Color) {
+  return change(async () => {
+    await call(commands.updateTag(tag.id, name, color));
+  });
+}
+
+/** Moves a tag to sit just before `before` among its space's tags, or to the end. */
+export function moveTag(id: string, before: string | null) {
+  return change(async () => {
+    await call(commands.moveTag(id, before));
+  });
+}
+
+export function deleteTag(tag: Tag) {
+  return change(async () => {
+    await call(commands.deleteTag(tag.id));
+    app.notify(`Deleted the tag ${quoted(tag.name)}`, () => restoreTag(tag.id));
+  });
+}
+
+export function restoreTag(id: string) {
+  return change(async () => {
+    await call(commands.restoreTag(id));
   });
 }

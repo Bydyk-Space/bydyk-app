@@ -1,4 +1,4 @@
-//! The vault: one user's encrypted Daybook data and the key that opens it.
+//! The vault: one user's encrypted Bydyk data and the key that opens it.
 //!
 //! A vault is in one of three states (see [`Status`]):
 //!
@@ -18,6 +18,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::agenda::{self, Calendar};
+use crate::backups::{self, Backups};
 use crate::changes::{self, Writer};
 use crate::dates::Now;
 use crate::error::{Error, Result};
@@ -30,6 +31,7 @@ use crate::keystore::KeyStore;
 use crate::reminders::{self, Kind, Reminder};
 use crate::settings::{self, Settings, TextSize, Theme, TimeFormat, WeekStart};
 use crate::spaces::{self, Removed, Space};
+use crate::tags;
 use crate::tasks::{self, NewTask, Task, TaskEdit};
 use crate::trash::{self, Trash};
 use crate::{db, migrations, recovery};
@@ -104,7 +106,7 @@ impl Vault {
     }
 
     pub fn database_path(&self) -> PathBuf {
-        self.data_dir.join("daybook.db")
+        self.data_dir.join("bydyk.db")
     }
 
     pub fn backup_dir(&self) -> PathBuf {
@@ -252,22 +254,24 @@ impl Vault {
         spaces::list(&self.opened()?.conn)
     }
 
+    /// Adds a space, with a first tag named after it.
     pub fn create_space(&mut self, name: &str) -> Result<String> {
-        self.create_space_colored(name, None)
+        let now = self.now();
+        self.write(|w| spaces::create(w, name, None, &now))
     }
 
-    /// Adds a space in the given color, or in the first free one.
-    pub fn create_space_colored(
+    /// Adds a space with the given icon, or with a folder.
+    pub fn create_space_with_icon(
         &mut self,
         name: &str,
-        color: Option<spaces::Color>,
+        icon: Option<spaces::Icon>,
     ) -> Result<String> {
         let now = self.now();
-        self.write(|w| spaces::create(w, name, color, &now))
+        self.write(|w| spaces::create(w, name, icon, &now))
     }
 
-    pub fn set_space_color(&mut self, id: &str, color: spaces::Color) -> Result<()> {
-        self.write(|w| spaces::set_color(w, id, color))
+    pub fn set_space_icon(&mut self, id: &str, icon: spaces::Icon) -> Result<()> {
+        self.write(|w| spaces::set_icon(w, id, icon))
     }
 
     pub fn rename_space(&mut self, id: &str, name: &str) -> Result<()> {
@@ -289,6 +293,40 @@ impl Vault {
     /// Brings back a deleted space and the tasks and events deleted with it.
     pub fn restore_space(&mut self, id: &str) -> Result<()> {
         self.write(|w| spaces::restore(w, id))
+    }
+
+    // --------------------------------------------------------------- tags
+
+    /// Adds a tag to a space, in the given color or the first free one.
+    pub fn create_tag(
+        &mut self,
+        space_id: &str,
+        name: &str,
+        color: Option<tags::Color>,
+    ) -> Result<String> {
+        let now = self.now();
+        self.write(|w| tags::create(w, space_id, name, color, &now))
+    }
+
+    /// Renames and recolors a tag.
+    pub fn update_tag(&mut self, id: &str, name: &str, color: tags::Color) -> Result<()> {
+        self.write(|w| tags::update(w, id, name, color))
+    }
+
+    /// Moves a tag to sit just before `before` among its space's tags, or to the end.
+    pub fn move_tag(&mut self, id: &str, before: Option<&str>) -> Result<()> {
+        self.write(|w| tags::move_before(w, id, before))
+    }
+
+    /// Deletes a tag, unless something would be left without one.
+    pub fn delete_tag(&mut self, id: &str) -> Result<()> {
+        let now = self.now();
+        self.write(|w| tags::delete(w, id, &now))
+    }
+
+    /// Brings back a deleted tag, onto everything that carried it.
+    pub fn restore_tag(&mut self, id: &str) -> Result<()> {
+        self.write(|w| tags::restore(w, id))
     }
 
     /// Switches a space on or off in the calendar. A device-local setting.
@@ -581,7 +619,7 @@ impl Vault {
     // ---------------------------------------------------------- reminders
 
     /// The reminders that have come due since the last call, oldest first.
-    /// Those marked missed came due while Daybook was not running.
+    /// Those marked missed came due while Bydyk was not running.
     pub fn take_reminders(&mut self) -> Result<Vec<Reminder>> {
         let now = self.now();
         let open = self.opened_mut()?;
@@ -604,6 +642,92 @@ impl Vault {
     /// not given.
     fn settle_reminders(&self, kind: Kind, item_id: &str) -> Result<()> {
         reminders::settle(&self.opened()?.conn, kind, item_id, &self.now())
+    }
+
+    // ------------------------------------------------------------ backups
+
+    /// Where the automatic backups are and how recent the newest is.
+    pub fn backups(&self) -> Result<Backups> {
+        self.opened()?;
+        Ok(backups::status(&self.backup_dir()))
+    }
+
+    /// The name offered for a backup the user saves themselves.
+    pub fn backup_file_name(&self) -> String {
+        backups::file_name(self.now().today())
+    }
+
+    /// Saves a backup at `target`: the database as it is now, encrypted with
+    /// the same key.
+    pub fn back_up_to(&self, target: &Path) -> Result<()> {
+        let db_path = self.database_path();
+        if same_file(target, &db_path) {
+            return Err(Error::Invalid(
+                "a backup cannot be saved over the database itself".into(),
+            ));
+        }
+        backups::copy(&self.opened()?.conn, &db_path, target)
+    }
+
+    /// Makes today's backup in the backups folder if there is none yet.
+    /// Returns whether one was made.
+    pub fn back_up_daily(&self) -> Result<bool> {
+        let made = backups::daily(
+            &self.opened()?.conn,
+            &self.database_path(),
+            &self.backup_dir(),
+            self.now().today(),
+        )?;
+        Ok(made.is_some())
+    }
+
+    /// Replaces everything with the backup at `source`, which this vault's
+    /// key must open. What was there is first copied to the backups folder;
+    /// if the backup cannot be used, nothing changes.
+    pub fn restore_backup(&mut self, source: &Path) -> Result<()> {
+        let now = self.now();
+        let db_path = self.database_path();
+        let open = self.opened()?;
+        if same_file(source, &db_path) {
+            return Err(Error::Invalid(
+                "that is the database in use, not a backup of it".into(),
+            ));
+        }
+        let key = open.root_key.clone();
+        let device_id = settings::get(&open.conn, settings::DEVICE_ID)?;
+
+        let staged = self.data_dir.join("restore.tmp");
+        let from_device = backups::stage(source, &staged, &key.database_key())?;
+        let aside = match backups::before_restore(&open.conn, &db_path, &self.backup_dir()) {
+            Ok(aside) => aside,
+            Err(e) => {
+                backups::discard(&staged);
+                return Err(e);
+            }
+        };
+
+        // Closed, the database can be replaced.
+        self.open = None;
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(backups::beside(&db_path, suffix));
+        }
+        // A backup from another machine gets a device id of its own here,
+        // so two machines never stamp changes under the same one.
+        let restored = std::fs::rename(&staged, &db_path)
+            .map_err(Error::from)
+            .and_then(|()| self.open_with(key.clone(), from_device != device_id));
+        if let Err(e) = restored {
+            log::error!("the restore failed, putting back what was there: {e}");
+            self.open = None;
+            backups::discard(&staged);
+            std::fs::copy(&aside, &db_path)?;
+            self.open_with(key, false)?;
+            return Err(e);
+        }
+
+        // The backup knows nothing of the reminders given since it was made;
+        // those already past are not news.
+        reminders::settle_all(&self.opened()?.conn, &now)
     }
 
     /// Runs edits to synced data in one transaction. Everything written through
@@ -677,6 +801,14 @@ impl Vault {
             Err(e) => log::warn!("could not empty old items from the Trash: {e}"),
         }
         Ok(())
+    }
+}
+
+/// Whether two paths name the same existing file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
     }
 }
 

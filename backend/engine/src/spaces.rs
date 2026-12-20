@@ -9,76 +9,121 @@ use crate::dates::Now;
 use crate::error::{Error, Result};
 use crate::ids::{INBOX_SPACE_ID, new_id};
 use crate::order::{self, Placed};
+use crate::tags::{self, Tag};
 use crate::{events, settings, trash};
 
 const TABLE: &str = "spaces";
 const MAX_NAME_CHARS: usize = 80;
 
-/// The colors a space can have: a fixed set of muted tones, so the app
-/// decides how each looks in light and dark.
+/// The icons a space can have: a fixed set of names, so the app decides
+/// what each looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-pub enum Color {
-    Slate,
-    Steel,
-    Sage,
-    Clay,
-    Plum,
-    Ochre,
-    Teal,
-    Rose,
-    Olive,
-    Indigo,
-    Terracotta,
-    Mocha,
+pub enum Icon {
+    Inbox,
+    Folder,
+    Briefcase,
+    House,
+    User,
+    Users,
+    Heart,
+    Star,
+    Book,
+    School,
+    Mic,
+    Plane,
+    Cart,
+    Dumbbell,
+    Gift,
+    Camera,
+    Code,
+    Wallet,
+    Calendar,
+    Coffee,
+    Leaf,
+    Palette,
+    Wrench,
+    Globe,
+    Gamepad,
+    Baby,
+    Paw,
+    Car,
+    Lightbulb,
+    Flag,
 }
 
-impl Color {
-    /// Every color, in the order they are handed out.
-    pub const ALL: [Self; 12] = [
-        Self::Slate,
-        Self::Steel,
-        Self::Sage,
-        Self::Clay,
-        Self::Plum,
-        Self::Ochre,
-        Self::Teal,
-        Self::Rose,
-        Self::Olive,
-        Self::Indigo,
-        Self::Terracotta,
-        Self::Mocha,
+impl Icon {
+    pub const ALL: [Self; 30] = [
+        Self::Inbox,
+        Self::Folder,
+        Self::Briefcase,
+        Self::House,
+        Self::User,
+        Self::Users,
+        Self::Heart,
+        Self::Star,
+        Self::Book,
+        Self::School,
+        Self::Mic,
+        Self::Plane,
+        Self::Cart,
+        Self::Dumbbell,
+        Self::Gift,
+        Self::Camera,
+        Self::Code,
+        Self::Wallet,
+        Self::Calendar,
+        Self::Coffee,
+        Self::Leaf,
+        Self::Palette,
+        Self::Wrench,
+        Self::Globe,
+        Self::Gamepad,
+        Self::Baby,
+        Self::Paw,
+        Self::Car,
+        Self::Lightbulb,
+        Self::Flag,
     ];
 
     const fn as_str(self) -> &'static str {
         match self {
-            Self::Slate => "slate",
-            Self::Steel => "steel",
-            Self::Sage => "sage",
-            Self::Clay => "clay",
-            Self::Plum => "plum",
-            Self::Ochre => "ochre",
-            Self::Teal => "teal",
-            Self::Rose => "rose",
-            Self::Olive => "olive",
-            Self::Indigo => "indigo",
-            Self::Terracotta => "terracotta",
-            Self::Mocha => "mocha",
+            Self::Inbox => "inbox",
+            Self::Folder => "folder",
+            Self::Briefcase => "briefcase",
+            Self::House => "house",
+            Self::User => "user",
+            Self::Users => "users",
+            Self::Heart => "heart",
+            Self::Star => "star",
+            Self::Book => "book",
+            Self::School => "school",
+            Self::Mic => "mic",
+            Self::Plane => "plane",
+            Self::Cart => "cart",
+            Self::Dumbbell => "dumbbell",
+            Self::Gift => "gift",
+            Self::Camera => "camera",
+            Self::Code => "code",
+            Self::Wallet => "wallet",
+            Self::Calendar => "calendar",
+            Self::Coffee => "coffee",
+            Self::Leaf => "leaf",
+            Self::Palette => "palette",
+            Self::Wrench => "wrench",
+            Self::Globe => "globe",
+            Self::Gamepad => "gamepad",
+            Self::Baby => "baby",
+            Self::Paw => "paw",
+            Self::Car => "car",
+            Self::Lightbulb => "lightbulb",
+            Self::Flag => "flag",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|color| color.as_str() == text)
-    }
-
-    /// The first color not in `taken`; once all are, they go round again.
-    fn free(taken: &[Self]) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|color| !taken.contains(color))
-            .or_else(|| Self::ALL.get(taken.len() % Self::ALL.len()).copied())
-            .unwrap_or(Self::Slate)
+        Self::ALL.into_iter().find(|icon| icon.as_str() == text)
     }
 }
 
@@ -88,8 +133,12 @@ impl Color {
 pub struct Space {
     pub id: String,
     pub name: String,
-    /// The color its tasks and events are marked with.
-    pub color: Color,
+    /// Shown beside its name, and as its switch in the calendar's filter.
+    /// A space that never chose one has the inbox (the Inbox) or a folder.
+    pub icon: Icon,
+    /// Its tags in manual order. The first is what a new task or event
+    /// gets when none is picked.
+    pub tags: Vec<Tag>,
     /// The built-in space that receives tasks created without one. It cannot be deleted.
     pub is_inbox: bool,
     /// Whether the space is switched on in the calendar.
@@ -115,6 +164,7 @@ pub struct Removed {
 /// Live spaces: the Inbox first, then in manual order.
 pub fn list(conn: &Connection) -> Result<Vec<Space>> {
     let hidden = settings::hidden_spaces(conn)?;
+    let mut tags = tags::list(conn)?;
     let mut statement = conn.prepare(
         "SELECT s.id, s.name,
                 (SELECT count(*) FROM tasks t
@@ -123,67 +173,53 @@ pub fn list(conn: &Connection) -> Result<Vec<Space>> {
                   WHERE e.space_id = s.id AND e.deleted_at IS NULL),
                 (SELECT count(*) FROM feeds f
                   WHERE f.space_id = s.id AND f.deleted_at IS NULL),
-                s.color, s.created_at
+                s.icon
            FROM spaces s
           WHERE s.deleted_at IS NULL
           ORDER BY s.id = ?1 DESC, s.position, s.created_at, s.id",
     )?;
-    let mut rows = statement
+    let mut spaces = statement
         .query_map([INBOX_SPACE_ID], |row| {
             let id: String = row.get(0)?;
-            let color: String = row.get(5)?;
-            let created_at: Option<i64> = row.get(6)?;
             let open_tasks: i64 = row.get(2)?;
             let events: i64 = row.get(3)?;
             let feeds: i64 = row.get(4)?;
-            let space = Space {
-                // Filled in below for a space that has none of its own.
-                color: Color::parse(&color).unwrap_or(Color::Slate),
-                is_inbox: id == INBOX_SPACE_ID,
+            let icon: String = row.get(5)?;
+            let is_inbox = id == INBOX_SPACE_ID;
+            Ok(Space {
+                icon: Icon::parse(&icon).unwrap_or(if is_inbox {
+                    Icon::Inbox
+                } else {
+                    Icon::Folder
+                }),
+                tags: Vec::new(),
+                is_inbox,
                 visible: !hidden.contains(&id),
                 open_tasks: u32::try_from(open_tasks).unwrap_or(u32::MAX),
                 events: u32::try_from(events).unwrap_or(u32::MAX),
                 feeds: u32::try_from(feeds).unwrap_or(u32::MAX),
                 name: row.get(1)?,
                 id,
-            };
-            Ok((space, Color::parse(&color).is_some(), created_at))
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-
-    // Spaces without a color of their own take the free ones, oldest space
-    // first, so the same space keeps the same color however the list is ordered.
-    let mut taken: Vec<Color> = rows
-        .iter()
-        .filter(|(_, chosen, _)| *chosen)
-        .map(|(space, _, _)| space.color)
-        .collect();
-    let mut unset: Vec<_> = rows.iter_mut().filter(|(_, chosen, _)| !*chosen).collect();
-    unset.sort_by_key(|(space, _, created_at)| {
-        (!space.is_inbox, created_at.unwrap_or(0), space.id.clone())
-    });
-    for (space, _, _) in unset {
-        space.color = Color::free(&taken);
-        taken.push(space.color);
+    for space in &mut spaces {
+        let (own, rest) = tags.into_iter().partition(|tag| tag.space_id == space.id);
+        space.tags = own;
+        tags = rest;
     }
-    Ok(rows.into_iter().map(|(space, _, _)| space).collect())
+    Ok(spaces)
 }
 
-/// Adds a space at the end of the list. Returns its id. Without a color it
-/// takes the first one no other space has.
+/// Adds a space at the end of the list, with a first tag named after it.
+/// Returns its id. Without an icon it shows a folder.
 pub(crate) fn create(
     writer: &mut Writer<'_>,
     name: &str,
-    color: Option<Color>,
+    icon: Option<Icon>,
     now: &Now,
 ) -> Result<String> {
     let name = clean_name(name)?;
-    let color = if let Some(color) = color {
-        color
-    } else {
-        let taken: Vec<Color> = list(writer.tx())?.iter().map(|space| space.color).collect();
-        Color::free(&taken)
-    };
     let position = movable(writer.tx())?.len();
     let id = new_id();
     writer.set(
@@ -191,11 +227,14 @@ pub(crate) fn create(
         &id,
         &[
             ("name", json!(name)),
-            ("color", json!(color.as_str())),
             ("position", json!(position)),
             ("created_at", json!(now.millis())),
         ],
     )?;
+    if let Some(icon) = icon {
+        writer.set(TABLE, &id, &[("icon", json!(icon.as_str()))])?;
+    }
+    tags::create_first(writer, &id, &name, now)?;
     Ok(id)
 }
 
@@ -205,12 +244,12 @@ pub(crate) fn rename(writer: &mut Writer<'_>, id: &str, name: &str) -> Result<()
     writer.set(TABLE, id, &[("name", json!(name))])
 }
 
-/// Moves a space to sit just before `before`, or to the end. The Inbox stays first.
-pub(crate) fn set_color(writer: &mut Writer<'_>, id: &str, color: Color) -> Result<()> {
+pub(crate) fn set_icon(writer: &mut Writer<'_>, id: &str, icon: Icon) -> Result<()> {
     require_live(writer.tx(), id)?;
-    writer.set(TABLE, id, &[("color", json!(color.as_str()))])
+    writer.set(TABLE, id, &[("icon", json!(icon.as_str()))])
 }
 
+/// Moves a space to sit just before `before`, or to the end. The Inbox stays first.
 pub(crate) fn move_before(writer: &mut Writer<'_>, id: &str, before: Option<&str>) -> Result<()> {
     require_live(writer.tx(), id)?;
     if id == INBOX_SPACE_ID {

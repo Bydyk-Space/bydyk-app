@@ -1,4 +1,4 @@
-# Daybook
+# Bydyk
 
 Local-first task management and calendar planning for the desktop. Your data lives in an encrypted
 SQLite file on your own machine.
@@ -6,7 +6,7 @@ SQLite file on your own machine.
 **Status:** early development. The foundations are in place (encrypted storage, recovery code,
 typed bridge between the Rust backend and the UI); tasks, events and calendars are next. See
 [docs/roadmap.md](docs/roadmap.md) for the plan and [docs/requirements.md](docs/requirements.md)
-for what Daybook is meant to do.
+for what Bydyk is meant to do.
 
 ## Layout
 
@@ -16,10 +16,10 @@ backend/
     migrations/  Numbered SQL migrations, embedded in the binary
     src/         vault.rs is the entry point; changes.rs is the only write path for synced data;
                  ics.rs reads calendar feeds and is the only user of the calcard library
-  app/           The Tauri shell: window, OS keychain, commands. Builds the `daybook` executable.
+  app/           The Tauri shell: window, OS keychain, commands. Builds the `bydyk` executable.
 frontend/        Svelte user interface. Renders and collects input only.
   src/lib/bindings.ts     Generated from the Rust commands. Do not edit.
-  src/lib/components/     Daybook's own screens and controls
+  src/lib/components/     Bydyk's own screens and controls
   src/lib/components/ui/  shadcn-svelte components, written by its CLI (see below)
 docs/            Requirements and roadmap
 ```
@@ -46,15 +46,26 @@ pnpm install
 pnpm dev
 ```
 
-| Command         | What it does                                                |
-| --------------- | ----------------------------------------------------------- |
-| `pnpm dev`      | Run the app with hot reload                                 |
-| `pnpm test`     | Rust tests                                                  |
-| `pnpm check`    | TypeScript and Svelte type check                            |
-| `pnpm lint`     | Prettier and ESLint                                         |
-| `pnpm format`   | Format everything (Prettier and rustfmt)                    |
-| `pnpm bindings` | Regenerate `frontend/src/lib/bindings.ts` from the commands |
-| `pnpm build`    | Build installers                                            |
+Everyday commands are recipes in the `justfile`; they need [just](https://just.systems). `just`
+alone lists them.
+
+| Command           | What it does                                                |
+| ----------------- | ----------------------------------------------------------- |
+| `just dev`        | Run the app with hot reload                                 |
+| `just check`      | Everything a commit checks, on every file (pre-commit)      |
+| `just check-push` | Everything a push checks: tests, bindings, dependency audit |
+| `just check-all`  | Both of the above: what CI runs                             |
+| `just test`       | Rust tests; arguments go to cargo (`just test -p engine`)   |
+| `just clippy`     | Clippy, with warnings as errors                             |
+| `just types`      | TypeScript and Svelte type check                            |
+| `just lint`       | Prettier and ESLint, without changing files                 |
+| `just format`     | Format everything (Prettier and rustfmt)                    |
+| `just deny`       | Audit the Rust dependencies                                 |
+| `just bindings`   | Regenerate `frontend/src/lib/bindings.ts` from the commands |
+| `just build`      | Build installers (`just build --debug` for a debug bundle)  |
+
+The `pnpm` scripts in `package.json` (`pnpm dev`, `pnpm test`, `pnpm lint`, …) still work; the
+recipes call them.
 
 ### UI components
 
@@ -100,16 +111,16 @@ A debug build stores its database in a `dev` subfolder of the app data directory
 in a plain file there (`dev-root.key`) instead of the system keychain. macOS ties a keychain entry
 to the exact binary that created it, so an unsigned debug binary would prompt for the keychain
 password after every rebuild. To exercise the real keychain in a debug build, set
-`DAYBOOK_KEYSTORE=os`. Release builds always use the system keychain; the file store is compiled
+`BYDYK_KEYSTORE=os`. Release builds always use the system keychain; the file store is compiled
 out.
 
 To start again from a clean first run, delete the `dev` folder:
 
-| System  | App data directory                          |
-| ------- | ------------------------------------------- |
-| macOS   | `~/Library/Application Support/app.daybook` |
-| Linux   | `~/.local/share/app.daybook`                |
-| Windows | `%APPDATA%\app.daybook`                     |
+| System  | App data directory                        |
+| ------- | ----------------------------------------- |
+| macOS   | `~/Library/Application Support/app.bydyk` |
+| Linux   | `~/.local/share/app.bydyk`                |
+| Windows | `%APPDATA%\app.bydyk`                     |
 
 ## Encryption
 

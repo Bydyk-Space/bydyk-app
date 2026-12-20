@@ -6,8 +6,10 @@
   import { shortDate } from "#lib/dates.ts";
   import { drag } from "#lib/drag.svelte.ts";
   import { openTaskMenu } from "#lib/menu.svelte.ts";
+  import { tagNames } from "#lib/tags.ts";
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
+  import TagMark from "./TagMark.svelte";
   import { Badge } from "./ui/badge/index.ts";
   import { Button } from "./ui/button/index.ts";
   import { Checkbox } from "./ui/checkbox/index.ts";
@@ -119,6 +121,10 @@
   <span
     class="text-muted-foreground flex basis-full items-center gap-2 pl-6.5 text-xs tabular-nums sm:basis-auto sm:pl-0"
   >
+    <span class="flex items-center" title={tagNames(task.tags)}>
+      <TagMark tags={task.tags} />
+      <span class="sr-only">Tags: {tagNames(task.tags)}</span>
+    </span>
     {#if task.deferred && task.startDate}
       <Badge variant="outline">from {shortDate(task.startDate, today)}</Badge>
     {/if}

@@ -5,7 +5,7 @@ import type { ConferenceStatus, Entry, Event, EventType, LocalWhen, Response } f
 import { clock, clockRange } from "./clock.ts";
 import { dateRange, shortDate } from "./dates.ts";
 
-/** One line of a day that is one of Daybook's own events. */
+/** One line of a day that is one of Bydyk's own events. */
 export type EventEntry = Extract<Entry, { kind: "event" }>;
 /** One line of a day that is an event from a calendar feed. */
 export type ExternalEntry = Extract<Entry, { kind: "external" }>;

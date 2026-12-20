@@ -1,6 +1,7 @@
-//! Daybook's desktop shell: a window, the OS keychain and the command bridge
+//! Bydyk's desktop shell: a window, the OS keychain and the command bridge
 //! around the engine. No rules live here.
 
+mod backups;
 mod commands;
 mod error;
 mod feeds;
@@ -24,7 +25,7 @@ use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 use crate::commands::AppState;
 
 /// The keychain entry's service name. Changing it orphans every user's key.
-const KEYCHAIN_SERVICE: &str = "app.daybook";
+const KEYCHAIN_SERVICE: &str = "app.bydyk";
 
 const BINDINGS_HEADER: &str = "// Generated from the Rust commands by tauri-specta. Do not edit.\n// Regenerate with `pnpm bindings`.\n";
 
@@ -38,15 +39,24 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::recovery_code,
             commands::save_recovery_code,
             commands::acknowledge_recovery_code,
+            commands::backups,
+            commands::save_backup,
+            commands::pick_backup,
+            commands::restore_backup,
             commands::report_frontend_error,
             commands::list_spaces,
             commands::create_space,
             commands::rename_space,
-            commands::set_space_color,
+            commands::set_space_icon,
             commands::move_space,
             commands::delete_space,
             commands::restore_space,
             commands::set_space_visible,
+            commands::create_tag,
+            commands::update_tag,
+            commands::move_tag,
+            commands::delete_tag,
+            commands::restore_tag,
             commands::calendar,
             commands::space_tasks,
             commands::create_task,
@@ -137,7 +147,7 @@ pub fn run() {
             Some(vec![STARTED_AT_LOGIN]),
         ))
         .invoke_handler(bridge.invoke_handler())
-        // Closing the window leaves Daybook running, so reminders keep
+        // Closing the window leaves Bydyk running, so reminders keep
         // coming, unless the user turned that off or there is no open vault.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
@@ -160,7 +170,7 @@ pub fn run() {
 
             let data_dir = data_dir(app.path().app_data_dir()?);
             log::info!(
-                "Daybook {} starting; data in {}",
+                "Bydyk {} starting; data in {}",
                 app.package_info().version,
                 data_dir.display()
             );
@@ -183,12 +193,13 @@ pub fn run() {
             });
             feeds::keep_fresh(app.handle().clone());
             reminders::keep_watch(app.handle().clone());
+            backups::keep_daily(app.handle().clone());
 
             if let Err(e) = tray(app.handle()) {
                 log::warn!("no tray icon: {e}");
             }
             // The window is created hidden. Started by the system at login,
-            // Daybook stays in the background if it may; otherwise it shows.
+            // Bydyk stays in the background if it may; otherwise it shows.
             let in_background = std::env::args().any(|arg| arg == STARTED_AT_LOGIN)
                 && app.state::<AppState>().vault().keeps_running();
             if !in_background {
@@ -197,7 +208,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while running Daybook")
+        .expect("error while running Bydyk")
         .run(|app, event| {
             // macOS: a click on the Dock icon while the window is hidden.
             #[cfg(target_os = "macos")]
@@ -209,7 +220,7 @@ pub fn run() {
         });
 }
 
-/// The argument the system passes when it starts Daybook at login.
+/// The argument the system passes when it starts Bydyk at login.
 const STARTED_AT_LOGIN: &str = "--started-at-login";
 const WINDOW: &str = "main";
 const TRAY_OPEN: &str = "open";
@@ -249,12 +260,12 @@ fn silhouette(icon: &Image<'_>, tone: u8) -> Image<'static> {
 /// the way to really quit. Its menu opens on any click on macOS, as menus
 /// there do; elsewhere a left click opens the window.
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, TRAY_OPEN, "Open Daybook", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit Daybook", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, TRAY_OPEN, "Open Bydyk", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit Bydyk", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id(WINDOW)
-        .tooltip("Daybook")
+        .tooltip("Bydyk")
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -299,7 +310,7 @@ fn keystore(_data_dir: &Path) -> Box<dyn KeyStore> {
 /// See [`keychain::DevFileKeyStore`] for why debug builds default to a file.
 #[cfg(debug_assertions)]
 fn keystore(data_dir: &Path) -> Box<dyn KeyStore> {
-    if std::env::var("DAYBOOK_KEYSTORE").as_deref() == Ok("os") {
+    if std::env::var("BYDYK_KEYSTORE").as_deref() == Ok("os") {
         Box::new(keychain::OsKeyStore::new(format!("{KEYCHAIN_SERVICE}.dev")))
     } else {
         log::warn!("debug build: the key is kept in a plain file, not the system keychain");

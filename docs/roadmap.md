@@ -1,4 +1,4 @@
-# Daybook roadmap
+# Bydyk roadmap
 
 Companion to [requirements.md](requirements.md). Steps are ordered by dependency; each ends with something that can be used and checked. No dates are attached yet.
 
@@ -9,7 +9,7 @@ Companion to [requirements.md](requirements.md). Steps are ordered by dependency
 | 3    | Events and calendar      | Own events, a month calendar, linked tasks, the conference workflow.                                    |
 | 4    | ICS overlay              | External calendars shown read-only in the list and calendar.                                            |
 | 5    | Reminders and background | Tray or menu bar presence, notifications, start at login.                                               |
-| 6    | Public release           | Signed installers, auto-update, onboarding, backup and export.                                          |
+| 6    | Public release           | Signed installers, auto-update, onboarding, backup.                                                     |
 | 7    | Sync                     | Self-hosted Cloudflare backend, device pairing, encrypted content.                                      |
 | 8    | Mobile                   | iOS and Android apps on the same core.                                                                  |
 
@@ -59,7 +59,7 @@ Confirmed 14 December 2026.
 
 **Status, 14 December 2026:** built. The engine is covered by tests; the screens have only been checked by type checker and linter, not by automated UI tests.
 
-**Done when:** you can run your day's tasks out of Daybook.
+**Done when:** you can run your day's tasks out of Bydyk.
 
 - Spaces: create, rename, reorder, delete; the built-in Inbox. Each can be switched on or off in the upcoming list.
 - Tasks: create, edit, complete, delete, with due date, time and zone, start date, plain-text notes.
@@ -83,6 +83,7 @@ Left out of this step: archiving a space (switching it off in the list covers hi
 - Deleting an event soft-deletes its linked tasks after a confirmation with the task count; undo restores the event and those tasks together. Deleted events sit in the Trash like tasks.
 - Conferences carry a manually set status: attending, CFP submitted, speaking, CFP rejected.
 - Week start setting (Monday, Sunday or Saturday).
+- Changed 18 December 2026: the calendar follows the date by itself (today's mark, and the current week or month).
 
 Decided 15 December 2026: events do not repeat. Left out of this step: a day view, an hour grid, and dragging events.
 
@@ -103,7 +104,7 @@ Decided 15 December 2026: events do not repeat. Left out of this step: a day vie
 | Choice         | Decision                                                                        | Reason                                                                                                                                                      |
 | -------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Feed reading   | The `calcard` library, used in one module (`engine/src/ics.rs`)                 | Parsing, repeat rules and time zones in one. Its repository is archived and it depends on unmaintained `chrono`; accepted with an exception in `deny.toml`. |
-| Repeat rules   | Unfolded into one stored row per date when a feed is fetched                    | The calendar reads feed events like any others, and Daybook's own events stay without repeats.                                                              |
+| Repeat rules   | Unfolded into one stored row per date when a feed is fetched                    | The calendar reads feed events like any others, and Bydyk's own events stay without repeats.                                                                |
 | Where fetching | In the app shell, with `ureq` and the system's TLS and certificates             | The engine stays free of networking and reusable on mobile; system certificates make feeds behind a company proxy work.                                     |
 | What is synced | The subscription (name, address, space); not the fetched events or fetch status | Each device fetches for itself.                                                                                                                             |
 
@@ -117,16 +118,20 @@ Decided 15 December 2026: events do not repeat. Left out of this step: a day vie
 - Reminders on tasks and events; notification scheduling in the core.
 - Missed reminders shown at launch.
 - Added 18 December 2026: a time to work on a task, apart from its deadline, which its reminders count down to; and a group of reminders set in one go (10 minutes and 1 minute before by default).
-- Added 18 December 2026: tasks that repeat every day or on weekdays, ticked off day by day.
+- Added 18 December 2026: tasks that repeat every day, on weekdays or every week, ticked off day by day.
+- Added 18 December 2026: tags. Each space has tags with colors, every task, event and feed carries at least one, and spaces no longer have a color. Items no longer change space once added.
+- Added 18 December 2026: a CFP deadline is an all-day marker on its day; a task due at it stays on the day it was done.
+- Added 18 December 2026: an icon for each space, which is also its on/off switch in the calendar's filter.
 
 ## Step 6: Public release
 
-**Done when:** a stranger can install, use and update Daybook safely.
+**Done when:** a stranger can install, use and update Bydyk safely.
 
 - Signed and notarised installers; Linux packages.
 - Auto-update.
 - First-run onboarding, including the recovery code.
-- Backup, restore and plain-format export.
+- Backup and restore. (A plain-format export was dropped on 18 December 2026.)
+  - 18 December 2026: daily and on-request backups and restore are built (engine tested; Settings screen checked in a headless browser). Open: restore on a fresh installation with the recovery code.
 - Accessibility pass; user documentation.
 
 ## Step 7: Sync

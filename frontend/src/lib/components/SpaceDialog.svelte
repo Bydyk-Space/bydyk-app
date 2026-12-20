@@ -10,36 +10,49 @@
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import {
+    addTag,
     createSpace,
     deleteFeed,
     deleteSpace,
     moveSpace,
     refreshFeeds,
     renameSpace,
-    setSpaceColor,
+    setSpaceIcon,
   } from "#lib/actions.ts";
   import { app, call, keepOpenForToast } from "#lib/app.svelte.ts";
-  import { commands, type Color, type Feed, type Space } from "#lib/bindings.ts";
+  import { commands, type Feed, type Icon, type Space } from "#lib/bindings.ts";
+  import { spaceIcons } from "#lib/icons.ts";
   import { minutesAgo } from "#lib/events.ts";
-  import { freeColor, spaceColors, tone } from "#lib/spaces.ts";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import FeedDialog from "./FeedDialog.svelte";
+  import TagList from "./TagList.svelte";
   import { Button } from "./ui/button/index.ts";
   import * as Dialog from "./ui/dialog/index.ts";
   import { Input } from "./ui/input/index.ts";
+  import * as Tabs from "./ui/tabs/index.ts";
 
-  // A space's settings: its name and color, and the calendars linked to it,
-  // which are added, changed, refreshed and removed here.
-  // With `space` it changes that space; without, it creates a new one and
-  // goes to it. Open it by setting `open`.
+  // A space's settings, a tab for each part: its name and place in the menu,
+  // its icon, its tags, and the calendars linked to it. The name and icon are
+  // kept by Save; tags and calendars are added, changed and removed each at
+  // once. With `space` it changes that space; without, it creates a new one
+  // (a name and an icon, no tabs) and goes to it. Open it by setting `open`.
   let {
     open = $bindable(false),
     space,
     oncreated,
   }: { open: boolean; space?: Space; oncreated?: () => void } = $props();
 
+  const tabs = [
+    { value: "general", label: "General" },
+    { value: "icon", label: "Icon" },
+    { value: "tags", label: "Tags" },
+    { value: "calendars", label: "Calendars" },
+  ];
+  let tab = $state("general");
+  /** The name of a tag being added, kept by Save; null when none is. */
+  let tagDraft = $state<string | null>(null);
   let name = $state("");
-  let color = $state<Color>("slate");
+  let icon = $state<Icon>("folder");
   let busy = $state(false);
   /** The calendars linked to the space; `null` until loaded. */
   let feeds = $state<Feed[] | null>(null);
@@ -85,13 +98,19 @@
     refreshing = false;
   }
 
-  // Start from the current values each time the dialog opens; a new space
-  // starts in the first color nobody has.
+  // Start from the current name and icon each time the dialog opens, and
+  // again if it is handed another space while open: the space can arrive a
+  // moment after the dialog is told to open. The same space read anew (after
+  // a tag was added, say) leaves what was typed alone.
+  let spaceId = $derived(space?.id);
   $effect(() => {
+    void spaceId;
     if (open) {
       untrack(() => {
+        tab = "general";
+        tagDraft = null;
         name = space?.name ?? "";
-        color = space?.color ?? freeColor();
+        icon = space?.icon ?? "folder";
       });
     }
   });
@@ -106,27 +125,19 @@
       .catch((error) => app.fail(error));
   });
 
-  /** Who has each color already, so every space can have one of its own. */
-  let takenBy = $derived(
-    new Map(
-      app.spaces
-        .filter((other) => other.id !== space?.id)
-        .map((other) => [other.color, other.name]),
-    ),
-  );
-  // Once there are more spaces than colors, sharing is the only way.
-  let mustShare = $derived(takenBy.size >= spaceColors.length);
-
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (!name.trim() || busy) return;
     busy = true;
     if (space) {
       const renamed = name.trim() === space.name || (await renameSpace(space.id, name));
-      const colored = color === space.color || (await setSpaceColor(space.id, color));
-      if (renamed && colored) open = false;
+      const drawn = icon === space.icon || (await setSpaceIcon(space.id, icon));
+      // A tag that is refused (its name is taken, say) is left in its field.
+      const tagged = !tagDraft?.trim() || (await addTag(space.id, tagDraft));
+      if (!tagged) tab = "tags";
+      if (renamed && drawn && tagged) open = false;
     } else {
-      const id = await createSpace(name, color);
+      const id = await createSpace(name, icon);
       if (id) {
         open = false;
         oncreated?.();
@@ -137,6 +148,150 @@
   }
 </script>
 
+{#snippet nameField()}
+  <label class="field">
+    <span class="field-label">Name</span>
+    <Input type="text" maxlength={80} placeholder="Work, Personal, Speaking…" bind:value={name} />
+  </label>
+{/snippet}
+
+{#snippet iconField()}
+  <div class="field">
+    <span class="field-label" id="space-icon-label">Icon</span>
+    <div class="grid w-fit grid-cols-10 gap-1" role="radiogroup" aria-labelledby="space-icon-label">
+      {#each spaceIcons as option (option.value)}
+        {@const chosen = icon === option.value}
+        {@const Glyph = option.glyph}
+        <button
+          class={[
+            "focus-visible:ring-ring/50 flex size-8 cursor-pointer items-center justify-center rounded-md outline-none focus-visible:ring-[3px]",
+            chosen
+              ? "bg-foreground text-background"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          ]}
+          type="button"
+          role="radio"
+          aria-checked={chosen}
+          aria-label={option.label}
+          title={option.label}
+          onclick={() => (icon = option.value)}
+        >
+          <Glyph class="size-4" aria-hidden="true" />
+        </button>
+      {/each}
+    </div>
+    <span class="hint">
+      Shown beside the space's name. In the menu it is also the switch that shows or hides the space
+      in the calendar.
+    </span>
+  </div>
+{/snippet}
+
+{#snippet calendarsField()}
+  <div class="field">
+    <div class="flex items-center gap-1">
+      <span class="field-label flex-1">Calendars</span>
+      {#if feeds && feeds.length > 0}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Refresh calendars now"
+          title="Refresh now"
+          disabled={refreshing}
+          onclick={refresh}
+        >
+          <RefreshCwIcon class={[refreshing && "animate-spin"]} />
+        </Button>
+      {/if}
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Add calendar"
+        title="Add calendar"
+        onclick={() => (addingFeed = true)}
+      >
+        <PlusIcon />
+      </Button>
+    </div>
+    {#if feeds && feeds.length > 0}
+      <ul class="grid gap-1">
+        {#each feeds as feed (feed.id)}
+          <li class="flex items-start gap-1">
+            <div class="grid min-w-0 flex-1 gap-0.5">
+              <span class="wrap-anywhere">{feed.name}</span>
+              <span class="text-muted-foreground text-xs wrap-anywhere">
+                {feed.host}
+                {#if feed.minutesSinceUpdate != null}
+                  · {eventsWord(feed.events)} · updated {minutesAgo(feed.minutesSinceUpdate)}
+                {:else if !feed.error}
+                  · not fetched yet
+                {/if}
+              </span>
+              {#if feed.error}
+                <span class="text-destructive text-xs wrap-anywhere" role="status">
+                  Couldn't update: {feed.error}.
+                  {#if feed.minutesSinceUpdate != null}
+                    The calendar shows what was fetched before.
+                  {/if}
+                </span>
+              {/if}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`Edit ${feed.name}`}
+              title="Edit calendar"
+              onclick={() => editFeed(feed)}
+            >
+              <PencilIcon />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              class="text-destructive hover:text-destructive"
+              aria-label={`Remove ${feed.name}`}
+              title="Remove calendar"
+              onclick={() => deleteFeed(feed)}
+            >
+              <Trash2Icon />
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {:else if feeds}
+      <p class="text-muted-foreground">No calendars are linked to this space.</p>
+    {/if}
+    <span class="hint">
+      Calendars you keep somewhere else, shown read-only with this space's events. Link one by its
+      secret iCal address: in Google Calendar it is under the calendar's settings, in Outlook under
+      "Publish calendar". Bydyk fetches each every half hour while it is open.
+    </span>
+  </div>
+{/snippet}
+
+{#snippet placeField()}
+  {#if space && !space.isInbox}
+    <div class="field">
+      <span class="field-label">Place in the menu</span>
+      <div class="flex gap-2">
+        <Button variant="outline" size="sm" disabled={place <= 0} onclick={() => shift(-1)}>
+          <ArrowUpIcon />
+          Move up
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={place >= movable.length - 1}
+          onclick={() => shift(1)}
+        >
+          <ArrowDownIcon />
+          Move down
+        </Button>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
 <Dialog.Root bind:open>
   <Dialog.Content
     class="max-h-[calc(100dvh-2rem)] overflow-y-auto"
@@ -146,146 +301,36 @@
       <Dialog.Header>
         <Dialog.Title>{space ? "Space settings" : "New space"}</Dialog.Title>
       </Dialog.Header>
-      <label class="field">
-        <span class="field-label">Name</span>
-        <Input
-          type="text"
-          maxlength={80}
-          placeholder="Work, Personal, Speaking…"
-          bind:value={name}
-        />
-      </label>
-      <div class="field">
-        <span class="field-label" id="space-color-label">Color</span>
-        <div
-          class="grid w-fit grid-cols-6 gap-2.5"
-          role="radiogroup"
-          aria-labelledby="space-color-label"
-        >
-          {#each spaceColors as option (option.value)}
-            {@const owner = takenBy.get(option.value)}
-            {@const chosen = color === option.value}
-            <button
-              class={[
-                "ring-offset-background size-7 cursor-pointer rounded-full ring-offset-2 outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-25",
-                chosen && "ring-foreground ring-2",
-              ]}
-              style:background-color={tone(option.value)}
-              type="button"
-              role="radio"
-              aria-checked={chosen}
-              aria-label={option.label}
-              title={owner ? `${option.label}: used by ${owner}` : option.label}
-              disabled={owner !== undefined && !mustShare && !chosen}
-              onclick={() => (color = option.value)}
-            ></button>
-          {/each}
-        </div>
-        <span class="hint">
-          Marks this space's tasks and events in the calendar. Faded colors belong to other spaces.
-        </span>
-      </div>
       {#if space}
-        <div class="field">
-          <div class="flex items-center gap-1">
-            <span class="field-label flex-1">Calendars</span>
-            {#if feeds && feeds.length > 0}
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Refresh calendars now"
-                title="Refresh now"
-                disabled={refreshing}
-                onclick={refresh}
-              >
-                <RefreshCwIcon class={[refreshing && "animate-spin"]} />
-              </Button>
-            {/if}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Add calendar"
-              title="Add calendar"
-              onclick={() => (addingFeed = true)}
-            >
-              <PlusIcon />
-            </Button>
-          </div>
-          {#if feeds && feeds.length > 0}
-            <ul class="grid gap-1">
-              {#each feeds as feed (feed.id)}
-                <li class="flex items-start gap-1">
-                  <div class="grid min-w-0 flex-1 gap-0.5">
-                    <span class="wrap-anywhere">{feed.name}</span>
-                    <span class="text-muted-foreground text-xs wrap-anywhere">
-                      {feed.host}
-                      {#if feed.minutesSinceUpdate != null}
-                        · {eventsWord(feed.events)} · updated {minutesAgo(feed.minutesSinceUpdate)}
-                      {:else if !feed.error}
-                        · not fetched yet
-                      {/if}
-                    </span>
-                    {#if feed.error}
-                      <span class="text-destructive text-xs wrap-anywhere" role="status">
-                        Couldn't update: {feed.error}.
-                        {#if feed.minutesSinceUpdate != null}
-                          The calendar shows what was fetched before.
-                        {/if}
-                      </span>
-                    {/if}
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`Edit ${feed.name}`}
-                    title="Edit calendar"
-                    onclick={() => editFeed(feed)}
-                  >
-                    <PencilIcon />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    class="text-destructive hover:text-destructive"
-                    aria-label={`Remove ${feed.name}`}
-                    title="Remove calendar"
-                    onclick={() => deleteFeed(feed)}
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </li>
-              {/each}
-            </ul>
-          {:else if feeds}
-            <p class="text-muted-foreground">No calendars are linked to this space.</p>
-          {/if}
-          <span class="hint">
-            Calendars you keep somewhere else, shown read-only with this space's events. Link one by
-            its secret iCal address: in Google Calendar it is under the calendar's settings, in
-            Outlook under "Publish calendar". Daybook fetches each every half hour while it is open.
-          </span>
-        </div>
-      {/if}
-
-      {#if space && !space.isInbox}
-        <div class="field">
-          <span class="field-label">Place in the menu</span>
-          <div class="flex gap-2">
-            <Button variant="outline" size="sm" disabled={place <= 0} onclick={() => shift(-1)}>
-              <ArrowUpIcon />
-              Move up
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={place >= movable.length - 1}
-              onclick={() => shift(1)}
-            >
-              <ArrowDownIcon />
-              Move down
-            </Button>
-          </div>
-        </div>
+        <Tabs.Root bind:value={tab} class="min-h-[22rem] min-w-0 gap-4">
+          <Tabs.List class="w-full" aria-label="Space settings sections">
+            {#each tabs as each (each.value)}
+              <Tabs.Trigger class="min-w-0 max-sm:px-1 max-sm:text-xs" value={each.value}>
+                {each.label}
+              </Tabs.Trigger>
+            {/each}
+          </Tabs.List>
+          <Tabs.Content class="grid min-w-0 content-start gap-4" value="general">
+            {@render nameField()}
+            {@render placeField()}
+          </Tabs.Content>
+          <Tabs.Content class="grid min-w-0 content-start gap-4" value="icon">
+            {@render iconField()}
+          </Tabs.Content>
+          <Tabs.Content class="grid min-w-0 content-start gap-4" value="tags">
+            <TagList {space} bind:draft={tagDraft} />
+          </Tabs.Content>
+          <Tabs.Content class="grid min-w-0 content-start gap-4" value="calendars">
+            {@render calendarsField()}
+          </Tabs.Content>
+        </Tabs.Root>
+      {:else}
+        {@render nameField()}
+        {@render iconField()}
+        <p class="hint">
+          The space starts with one tag named after it. You can add more, and choose their colors,
+          in the space's settings.
+        </p>
       {/if}
 
       <Dialog.Footer>
