@@ -4,6 +4,7 @@
 #   just check     everything a commit checks, on every file
 #   just test      the Rust tests
 #   just test-frontend, just test-ui    the frontend's unit and browser tests
+#   just release 1.2.3   bump the version, tag and push: see docs/releasing.md
 
 set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 
@@ -72,3 +73,58 @@ bindings:
 # Build installers; `just build --debug` for a debug bundle.
 build *args:
     pnpm tauri build {{ args }}
+
+# Runs from a clean `main` that matches GitHub and whose CI passed; the tag
+# starts the release workflow. Needs gh and jq. See docs/releasing.md.
+# Release a version (`just release 0.2.0`): set it everywhere, commit, tag, push.
+[confirm("Set the version, commit, tag and push to GitHub?")]
+[unix]
+release version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version='{{ version }}'
+    tag="v$version"
+    fail() { echo "release: $*" >&2; exit 1; }
+
+    [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+        || fail "'$version' is not a version like 1.2.3 (without a leading v)"
+    [[ $(git branch --show-current) == main ]] || fail "switch to main first"
+    [[ -z $(git status --porcelain) ]] || fail "commit or stash your changes first"
+    git fetch --quiet origin main
+    [[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] \
+        || fail "main is not the same as on GitHub; pull or push first"
+    if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null \
+        || [[ -n $(git ls-remote --tags origin "refs/tags/$tag") ]]; then
+        fail "$tag already exists"
+    fi
+
+    current=$(jq -r .version backend/app/tauri.conf.json)
+    [[ $(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1) == "$version" ]] \
+        || fail "$version is older than the current version, $current"
+
+    commit=$(git rev-parse HEAD)
+    ci=$(gh run list --workflow CI --commit "$commit" --limit 1 --json status,conclusion \
+        --jq '.[0] | if . == null then "not run" elif .status != "completed" then .status else .conclusion end')
+    [[ $ci == success ]] || fail "CI on ${commit:0:7} is '$ci', not 'success'; wait for it or fix it"
+
+    if [[ $version != "$current" ]]; then
+        # Exactly one line changes in each file, or nothing is committed.
+        bump() {
+            local file=$1 from=$2 to=$3
+            [[ $(grep -cF -- "$from" "$file") == 1 ]] || fail "expected one '$from' in $file"
+            FROM=$from TO=$to perl -pi -e 's/\Q$ENV{FROM}\E/$ENV{TO}/' "$file"
+        }
+        bump Cargo.toml "version = \"$current\"" "version = \"$version\""
+        for file in package.json frontend/package.json backend/app/tauri.conf.json; do
+            bump "$file" "\"version\": \"$current\"" "\"version\": \"$version\""
+        done
+        cargo update --workspace --offline --quiet
+        git commit --quiet --all --message "Release $tag"
+        echo "Set the version to $version in Cargo.toml, Cargo.lock, both package.json and tauri.conf.json."
+    else
+        echo "The files already say $version; tagging the current commit."
+    fi
+
+    git tag --annotate "$tag" --message "Bydyk $version"
+    git push --atomic origin main "$tag"
+    echo "Pushed $tag. The release workflow: $(gh repo view --json url --jq .url)/actions/workflows/release.yml"

@@ -27,26 +27,29 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
 
 ## Release step by step
 
-1. **Start from a green `main`.** CI must pass on the commit being released.
-2. **Set the version** in all four places, without a leading `v`:
-   - `Cargo.toml` (`[workspace.package]` `version`)
-   - `package.json`
-   - `frontend/package.json`
-   - `backend/app/tauri.conf.json`
-
-   The workflow checks only `tauri.conf.json`, which names the files and is what the updater
-   compares, but the four must stay the same. Run `cargo check` so `Cargo.lock` follows, then
-   commit and push to `main`.
-
-3. **Tag and push the tag:**
+1. **Start from a green `main`.** Pull, and wait for CI to pass on the latest commit.
+2. **Run the release recipe** with the new version, without a leading `v`:
 
    ```sh
-   git tag v0.2.0
-   git push origin v0.2.0
+   just release 0.2.0
    ```
 
-   Only tags of the form `vX.Y.Z` start a release; pre-release tags such as `v0.2.0-beta.1` do
-   not.
+   After asking for confirmation (`just --yes release 0.2.0` skips the question) it:
+   - refuses unless you are on `main` with no uncommitted changes, `main` is the same as on
+     GitHub, CI passed on that commit, the tag does not exist yet and the version is not lower
+     than the current one;
+   - sets the version in all four files that hold it, `Cargo.toml` (`[workspace.package]`),
+     `package.json`, `frontend/package.json` and `backend/app/tauri.conf.json`, updates
+     `Cargo.lock` and commits that as "Release v0.2.0". If the files already have the version,
+     as for 0.1.0, it commits nothing;
+   - makes the annotated tag `v0.2.0` and pushes `main` and the tag together, so neither arrives
+     without the other. The push runs the pre-push checks like any other.
+
+   It needs `gh` (signed in) and `jq`. Only tags of the form `vX.Y.Z` start a release;
+   pre-release tags such as `v0.2.0-beta.1` do not, and the recipe accepts no such version.
+
+3. **The tag starts the release workflow.** The workflow itself checks again that the tag
+   matches `tauri.conf.json`.
 
 4. **Watch the run** under Actions › Release. It has two jobs:
    - **Build and publish:** checks that the tag matches the version, builds the app, checks the
@@ -76,7 +79,7 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
 
 | Where it failed                | What to do                                                                                                                                                                                                                                   |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Before "Publish the release"   | Nothing is public. Fix the problem on `main`, move the tag (`git tag -d v0.2.0 && git push --delete origin v0.2.0`, then tag again) or, if nothing needed fixing, re-run the job.                                                            |
+| Before "Publish the release"   | Nothing is public. Delete the tag (`git tag -d v0.2.0 && git push --delete origin v0.2.0`), fix the problem on `main`, wait for CI and run `just release 0.2.0` again; or, if nothing needed fixing, re-run the job.                         |
 | At "Publish the release"       | A draft may exist; delete it (`gh release delete v0.2.0 --yes`) before re-running, or creating the release fails.                                                                                                                            |
 | Updating the Homebrew cask     | The release is live and the app's updater already offers it. Re-run the failed job, or edit the version and `sha256` in the tap by hand (`shasum -a 256 Bydyk_0.2.0_aarch64.dmg`).                                                           |
 | A broken version was published | Ship a fixed, higher version; an update cannot be taken back from those who installed it. To stop more people getting it, delete the release (the updater and `latest` then fall back to the previous one) and revert the commit in the tap. |
