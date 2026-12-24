@@ -25,11 +25,20 @@ jobs:
           fetch-depth: 0
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
         with:
           python-version: "3.13.18"
 
+      # The hooks' own environments (gitleaks, for one, is built from source)
+      # only change when the hook versions or Python do.
+      - name: Cache pre-commit environments
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: pre-commit-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          path: ~/.cache/pre-commit
+
       # The same hooks contributors run locally. The project-tool hooks are
-      # skipped here because the `check` job runs them on every platform.
+      # skipped here because the `check` job runs them.
       - name: pre-commit
         env:
           SKIP: prettier,eslint,svelte-check,cargo-fmt,cargo-clippy
@@ -96,7 +105,12 @@ jobs:
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
 
+      # Only main saves the Rust cache; pull requests restore it. Each save is
+      # about a gigabyte, and pull requests saving their own would push main's
+      # out of the repository's cache allowance.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The pnpm version comes from "packageManager" in package.json.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -116,6 +130,18 @@ jobs:
 
       - name: Frontend unit tests
         run: pnpm test:frontend
+
+      # The browser is cached per Playwright version; its system libraries are
+      # installed every time, as they live outside the cache.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(jq -r .version frontend/node_modules/@playwright/test/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+          path: ~/.cache/ms-playwright
 
       - name: Frontend browser tests
         run: |

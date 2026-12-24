@@ -39,8 +39,9 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # The toolchain version comes from rust-toolchain.toml. No build caches
-      # here, so a release never reuses anything a pull request wrote.
+      # The toolchain version comes from rust-toolchain.toml. No caches here, on
+      # purpose: a tag can restore what CI on main saved, and a signed release
+      # must not carry anything a CI run left behind (cache poisoning).
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
 
