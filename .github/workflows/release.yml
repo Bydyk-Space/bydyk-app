@@ -24,8 +24,8 @@ jobs:
     permissions:
       contents: write
     outputs:
-      version: ${{ steps.version.outputs.version }}
       sha256: ${{ steps.dmg.outputs.sha256 }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -58,14 +58,14 @@ jobs:
       # whose public half is in tauri.conf.json (plugins.updater.pubkey).
       - name: Build the app
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -z "$APPLE_CERTIFICATE" ]; then
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
@@ -97,9 +97,9 @@ jobs:
       # a release signed with any other key would reach no one: refuse it here.
       - name: Check the update signature, write latest.json
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          MINISIGN_VERSION: 2.0.1
           MINISIGN_SHA256: ee31659a00637be255009ebfe056a3cd99d7fce08bc4e48dfdabf7e89c95aea6
+          MINISIGN_VERSION: 2.0.1
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           # minisign: the official build, checked against its published checksum.
           curl -fsSL -o minisign.zip "https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-macos.zip"
@@ -126,11 +126,11 @@ jobs:
       # checksums.
       - name: Write the SBOM
         env:
-          VERSION: ${{ steps.version.outputs.version }}
-          CARGO_CYCLONEDX_VERSION: 0.5.10
           CARGO_CYCLONEDX_SHA256: 4c39e13494d51c9d7f63e2923e7afdb5648a7a806a9ed7684dbe3786d2e2d1da
-          CYCLONEDX_CLI_VERSION: 0.33.1
+          CARGO_CYCLONEDX_VERSION: 0.5.10
           CYCLONEDX_CLI_SHA256: 750c148780154833f6401f9067d08c5a4c31567b6ee3c26c062c3a95c62d741c
+          CYCLONEDX_CLI_VERSION: 0.33.1
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           tools="$RUNNER_TEMP/sbom-tools" && mkdir -p "$tools"
           curl -fsSL -o "$tools/cc.tar.xz" "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-$CARGO_CYCLONEDX_VERSION/cargo-cyclonedx-aarch64-apple-darwin.tar.xz"
@@ -165,8 +165,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           cp "${{ steps.dmg.outputs.path }}" .
-          shasum -a 256 "Bydyk_${VERSION}_aarch64.dmg" "Bydyk_${VERSION}_aarch64.app.tar.gz" \
-            "Bydyk_${VERSION}_aarch64.cdx.json" > SHA256SUMS
+          shasum -a 256 "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.cdx.json" \
+            "Bydyk_${VERSION}_aarch64.dmg" > SHA256SUMS
           shasum -a 256 --check --strict SHA256SUMS
           cat SHA256SUMS
 
@@ -179,8 +179,8 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Bydyk $VERSION" --generate-notes \
-            "Bydyk_${VERSION}_aarch64.dmg" "Bydyk_${VERSION}_aarch64.app.tar.gz" latest.json \
-            "Bydyk_${VERSION}_aarch64.cdx.json" SHA256SUMS
+            "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.cdx.json" \
+            "Bydyk_${VERSION}_aarch64.dmg" SHA256SUMS latest.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
   homebrew:
@@ -196,8 +196,8 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.TAP_APP_ID }}
-          private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
           owner: Bydyk-Space
+          private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
           repositories: homebrew-tap
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -207,10 +207,10 @@ jobs:
 
       - name: Point the cask at the new release
         env:
-          VERSION: ${{ needs.macos.outputs.version }}
-          SHA256: ${{ needs.macos.outputs.sha256 }}
           BOT: ${{ steps.token.outputs.app-slug }}[bot]
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          SHA256: ${{ needs.macos.outputs.sha256 }}
+          VERSION: ${{ needs.macos.outputs.version }}
         run: |
           sed -i -E \
             -e "s/^  version \".*\"$/  version \"$VERSION\"/" \
