@@ -1,0 +1,12 @@
+# gitleaks' own rules, plus what is known not to be a secret.
+[extend]
+useDefault = true
+
+# The updater's public key: it is published on purpose, so installed copies
+# can check that an update was signed with the matching private key.
+[[allowlists]]
+description = "Updater public key in tauri.conf.json"
+condition = "AND"
+paths = ['''^backend/app/tauri\.conf\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"pubkey": "''']
