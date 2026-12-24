@@ -52,7 +52,7 @@ jobs:
       - uses: pnpm/action-setup@v4
 
       # No cache: this job installs nothing, so there would be no store to save.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -85,7 +85,7 @@ jobs:
       # The pnpm version comes from "packageManager" in package.json.
       - uses: pnpm/action-setup@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
