@@ -3,6 +3,7 @@
 #   just           list the recipes
 #   just check     everything a commit checks, on every file
 #   just test      the Rust tests
+#   just test-frontend, just test-ui    the frontend's unit and browser tests
 
 set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 
@@ -34,6 +35,15 @@ check-all: check check-push
 # The Rust tests; pass arguments on to cargo, e.g. `just test -p engine tasks`.
 test *args:
     cargo test --workspace {{ args }}
+
+# The frontend's unit tests (Vitest): layout and other logic that needs no browser.
+test-frontend:
+    pnpm test:frontend
+
+# The frontend's browser tests (Playwright), against a stand-in for the backend.
+# Once, before the first run: pnpm --filter frontend exec playwright install chromium
+test-ui *args:
+    pnpm test:ui {{ args }}
 
 # Clippy, with warnings as errors.
 clippy:

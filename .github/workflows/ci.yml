@@ -98,6 +98,17 @@ jobs:
       - name: Frontend type check
         run: pnpm check
 
+      - name: Frontend unit tests
+        run: pnpm test:frontend
+
+      # What is drawn is checked in one browser on one platform; the layout
+      # rules behind it are covered by the unit tests everywhere.
+      - name: Frontend browser tests
+        if: runner.os == 'Linux'
+        run: |
+          pnpm --filter frontend exec playwright install --with-deps chromium
+          pnpm test:ui
+
       - name: Rust format
         run: cargo fmt --all --check
 

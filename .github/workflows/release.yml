@@ -1,0 +1,166 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 builds the macOS app, publishes it as a GitHub
+# release with the files the app's own updater reads (latest.json and a signed
+# archive), and points the Homebrew cask (Bydyk-App/homebrew-tap) at it. The
+# tag must match "version" in backend/app/tauri.conf.json.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Build and publish (macOS, Apple silicon)
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.dmg.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        id: version
+        run: |
+          version="$(jq -r .version backend/app/tauri.conf.json)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match tauri.conf.json version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The toolchain version comes from rust-toolchain.toml. No build caches
+      # here, so a release never reuses anything a pull request wrote.
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: pnpm install --frozen-lockfile
+
+      # With a Developer ID certificate in the secrets the app is signed and
+      # notarized; without one it is signed ad hoc, which Apple silicon needs
+      # for the app to open at all. The update archive is signed with the key
+      # whose public half is in tauri.conf.json (plugins.updater.pubkey).
+      - name: Build the app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            export APPLE_SIGNING_IDENTITY=-
+          fi
+          # Source paths end up in the binary (panic locations); keep the
+          # build machine's directories out of it.
+          sysroot="$(rustc --print sysroot)"
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$sysroot=/rustc --remap-path-prefix=$GITHUB_WORKSPACE=/bydyk"
+          pnpm tauri build --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      - name: Check the signature, take the checksum
+        id: dmg
+        run: |
+          dmg="target/release/bundle/dmg/Bydyk_${{ steps.version.outputs.version }}_aarch64.dmg"
+          # Check the copy users get, inside the .dmg.
+          mnt="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          codesign --verify --deep --strict --verbose=2 "$mnt/Bydyk.app"
+          if strings -a "$mnt/Bydyk.app/Contents/MacOS/bydyk" | grep -q "$HOME"; then
+            echo "::error::The binary contains build machine paths ($HOME)"
+            exit 1
+          fi
+          hdiutil detach "$mnt"
+          echo "path=$dmg" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(shasum -a 256 "$dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      # The app accepts an update only with a signature from this key pair, so
+      # a release signed with any other key would reach no one: refuse it here.
+      - name: Check the update signature, write latest.json
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          brew install minisign
+          bundle=target/release/bundle/macos
+          archive="Bydyk_${VERSION}_aarch64.app.tar.gz"
+          cp "$bundle/Bydyk.app.tar.gz" "$archive"
+          jq -r .plugins.updater.pubkey backend/app/tauri.conf.json | base64 --decode > updater.pub
+          base64 --decode < "$bundle/Bydyk.app.tar.gz.sig" > "$archive.minisig"
+          minisign -V -p updater.pub -m "$archive" -x "$archive.minisig"
+          jq -n \
+            --arg version "$VERSION" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg signature "$(cat "$bundle/Bydyk.app.tar.gz.sig")" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$archive" \
+            '{version: $version, pub_date: $date, notes: "", platforms: {"darwin-aarch64": {signature: $signature, url: $url}}}' \
+            > latest.json
+
+      # Made as a draft and published once every file is there, so the
+      # updater never finds a latest.json pointing at a missing archive.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Bydyk $VERSION" --generate-notes \
+            "${{ steps.dmg.outputs.path }}" "Bydyk_${VERSION}_aarch64.app.tar.gz" latest.json
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  homebrew:
+    name: Update the Homebrew cask
+    needs: macos
+    runs-on: ubuntu-latest
+    steps:
+      # A GitHub App of the org, installed on Bydyk-App/homebrew-tap only with
+      # Contents: read and write. Its ID is the TAP_APP_ID variable and its
+      # private key the TAP_APP_PRIVATE_KEY secret; the token lasts an hour.
+      - name: Token for the tap
+        id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.TAP_APP_ID }}
+          private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
+          owner: Bydyk-App
+          repositories: homebrew-tap
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Bydyk-App/homebrew-tap
+          token: ${{ steps.token.outputs.token }}
+
+      - name: Point the cask at the new release
+        env:
+          VERSION: ${{ needs.macos.outputs.version }}
+          SHA256: ${{ needs.macos.outputs.sha256 }}
+          BOT: ${{ steps.token.outputs.app-slug }}[bot]
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          sed -i -E \
+            -e "s/^  version \".*\"$/  version \"$VERSION\"/" \
+            -e "s/^  sha256 \".*\"$/  sha256 \"$SHA256\"/" \
+            Casks/bydyk.rb
+          grep -q "version \"$VERSION\"" Casks/bydyk.rb
+          grep -q "sha256 \"$SHA256\"" Casks/bydyk.rb
+          git config user.name "$BOT"
+          git config user.email "$(gh api "/users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
+          git commit -am "bydyk $VERSION"
+          git push

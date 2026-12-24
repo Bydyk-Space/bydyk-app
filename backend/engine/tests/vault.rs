@@ -304,6 +304,27 @@ fn text_is_medium_sized_until_changed() {
 }
 
 #[test]
+fn bydyk_looks_for_updates_unless_turned_off() {
+    let machine = Machine::with_keychain();
+    let mut vault = machine.launch();
+    assert!(
+        !vault.checks_updates(),
+        "nothing set up yet, so no choice to read"
+    );
+    vault.create(None).expect("create");
+    assert!(vault.settings().expect("settings").check_updates);
+    assert!(vault.checks_updates());
+
+    let saved = vault.set_check_updates(false).expect("set");
+    assert!(!saved.check_updates);
+    drop(vault);
+
+    let vault = machine.launch();
+    assert!(!vault.settings().expect("settings").check_updates);
+    assert!(!vault.checks_updates());
+}
+
+#[test]
 fn times_are_written_in_24_hour_form_until_changed() {
     let machine = Machine::with_keychain();
     let mut vault = machine.launch();

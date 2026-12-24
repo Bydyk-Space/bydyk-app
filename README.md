@@ -49,20 +49,22 @@ pnpm dev
 Everyday commands are recipes in the `justfile`; they need [just](https://just.systems). `just`
 alone lists them.
 
-| Command           | What it does                                                |
-| ----------------- | ----------------------------------------------------------- |
-| `just dev`        | Run the app with hot reload                                 |
-| `just check`      | Everything a commit checks, on every file (pre-commit)      |
-| `just check-push` | Everything a push checks: tests, bindings, dependency audit |
-| `just check-all`  | Both of the above: what CI runs                             |
-| `just test`       | Rust tests; arguments go to cargo (`just test -p engine`)   |
-| `just clippy`     | Clippy, with warnings as errors                             |
-| `just types`      | TypeScript and Svelte type check                            |
-| `just lint`       | Prettier and ESLint, without changing files                 |
-| `just format`     | Format everything (Prettier and rustfmt)                    |
-| `just deny`       | Audit the Rust dependencies                                 |
-| `just bindings`   | Regenerate `frontend/src/lib/bindings.ts` from the commands |
-| `just build`      | Build installers (`just build --debug` for a debug bundle)  |
+| Command              | What it does                                                |
+| -------------------- | ----------------------------------------------------------- |
+| `just dev`           | Run the app with hot reload                                 |
+| `just check`         | Everything a commit checks, on every file (pre-commit)      |
+| `just check-push`    | Everything a push checks: tests, bindings, dependency audit |
+| `just check-all`     | Both of the above: what CI runs                             |
+| `just test`          | Rust tests; arguments go to cargo (`just test -p engine`)   |
+| `just test-frontend` | Frontend unit tests (Vitest)                                |
+| `just test-ui`       | Frontend browser tests (Playwright)                         |
+| `just clippy`        | Clippy, with warnings as errors                             |
+| `just types`         | TypeScript and Svelte type check                            |
+| `just lint`          | Prettier and ESLint, without changing files                 |
+| `just format`        | Format everything (Prettier and rustfmt)                    |
+| `just deny`          | Audit the Rust dependencies                                 |
+| `just bindings`      | Regenerate `frontend/src/lib/bindings.ts` from the commands |
+| `just build`         | Build installers (`just build --debug` for a debug bundle)  |
 
 The `pnpm` scripts in `package.json` (`pnpm dev`, `pnpm test`, `pnpm lint`, …) still work; the
 recipes call them.
@@ -90,10 +92,20 @@ pre-commit install
 
 - **On commit:** file hygiene, secret scanning (gitleaks), spelling (typos), Prettier, ESLint,
   svelte-check, rustfmt and Clippy. Only the tools for the files you changed run.
-- **On push:** the Rust tests, a check that the generated bindings are committed, and
+- **On push:** the Rust tests, the frontend unit tests, a check that the generated bindings are committed, and
   `cargo deny check` (install with `cargo install cargo-deny --locked`).
 
 CI runs the same checks on macOS, Linux and Windows, plus a weekly dependency audit.
+
+### Frontend tests
+
+- **Unit tests** (`just test-frontend`) cover logic that needs no browser, such as how the
+  calendar lays events out. They live beside the code as `*.test.ts`.
+- **Browser tests** (`just test-ui`) check what is drawn, in Chromium, with the Rust backend
+  replaced by a stand-in ([frontend/tests/backend.ts](frontend/tests/backend.ts)). They start
+  their own dev server on port 1422, so a running `just dev` is left alone. Before the first
+  run, download the browser: `pnpm --filter frontend exec playwright install chromium`. CI runs
+  them on Linux.
 
 ### Code standards
 
@@ -121,6 +133,18 @@ To start again from a clean first run, delete the `dev` folder:
 | macOS   | `~/Library/Application Support/app.bydyk` |
 | Linux   | `~/.local/share/app.bydyk`                |
 | Windows | `%APPDATA%\app.bydyk`                     |
+
+## Releases and updates
+
+Pushing a tag `vX.Y.Z` builds the macOS app and publishes it as a GitHub release, with the files
+the app's own updater reads, and updates the Homebrew cask in
+[Bydyk-App/homebrew-tap](https://github.com/Bydyk-App/homebrew-tap). Release builds look for a new
+version at launch and once a day unless turned off in Settings, and install one only when the user
+asks; they accept only updates signed with the project's updater key. Debug builds never update
+themselves.
+
+The steps, the secrets, recovering from a failed release and changing keys are in
+[docs/releasing.md](docs/releasing.md).
 
 ## Encryption
 

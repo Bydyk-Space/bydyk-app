@@ -18,6 +18,7 @@ import {
   type Theme,
   type TextSize,
   type TimeFormat,
+  type UpdateStatus,
   type WeekStart,
 } from "./bindings.ts";
 
@@ -105,6 +106,7 @@ class App {
     reminderTime: "09:00",
     reminderPreset: [10, 1],
     keepRunning: true,
+    checkUpdates: true,
     defaultZone: null,
   });
   /** Held only while the user has not yet confirmed saving it. */
@@ -119,6 +121,12 @@ class App {
   spaceSettings = $state<string | null>(null);
   /** The event from a calendar feed whose details are being shown, if any. */
   externalEvent = $state<ExternalEvent | null>(null);
+  /** The version running and any newer one found; null where updating is not offered. */
+  update = $state<UpdateStatus | null>(null);
+  /** Set while a check for a new version runs at the user's request. */
+  checkingForUpdate = $state(false);
+  /** Set while the new version is downloaded and put in place. */
+  updating = $state(false);
 
   async load() {
     if (!("__TAURI_INTERNALS__" in window)) {
@@ -192,6 +200,36 @@ class App {
     this.settings = await call(commands.setKeepRunning(keepRunning));
   }
 
+  /** Sets whether Bydyk looks for a new version by itself. */
+  async setCheckUpdates(checkUpdates: boolean) {
+    this.settings = await call(commands.setCheckUpdates(checkUpdates));
+  }
+
+  /** Reads what the last check for a new version found. */
+  async loadUpdate() {
+    this.update = await commands.updateStatus();
+  }
+
+  /** Looks for a new version now. */
+  async checkForUpdate() {
+    this.checkingForUpdate = true;
+    try {
+      this.update = await commands.checkForUpdate();
+    } finally {
+      this.checkingForUpdate = false;
+    }
+  }
+
+  /** Installs the new version found; Bydyk restarts into it, so this returns only on failure. */
+  async installUpdate() {
+    this.updating = true;
+    try {
+      this.update = await commands.installUpdate();
+    } finally {
+      this.updating = false;
+    }
+  }
+
   /** Sets the zone offered for a task's or event's time, or clears it with null. */
   async setDefaultZone(zone: string | null) {
     this.settings = await call(commands.setDefaultZone(zone));
@@ -208,6 +246,7 @@ class App {
     if (this.status?.state !== "ready") return;
     this.spaces = await call(commands.listSpaces());
     this.revision += 1;
+    await this.loadUpdate();
   }
 
   /** Shows a short message at the bottom of the window, optionally with an Undo action. */
@@ -225,10 +264,12 @@ class App {
   /** Takes a new status and, once ready, loads what the shell shows. */
   private async enter(status: Status) {
     if (status.state === "ready") {
-      const [spaces, settings] = await Promise.all([
+      const [spaces, settings, update] = await Promise.all([
         call(commands.listSpaces()),
         call(commands.getSettings()),
+        commands.updateStatus(),
       ]);
+      this.update = update;
       this.spaces = spaces;
       this.settings = settings;
       setMode(settings.theme);

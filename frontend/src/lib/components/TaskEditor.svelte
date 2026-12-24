@@ -16,13 +16,17 @@
   import * as Dialog from "./ui/dialog/index.ts";
   import { Input } from "./ui/input/index.ts";
   import * as NativeSelect from "./ui/native-select/index.ts";
+  import * as Tabs from "./ui/tabs/index.ts";
   import { Textarea } from "./ui/textarea/index.ts";
   import ZoneChoice from "./ZoneChoice.svelte";
 
   // One modal dialog for the whole app, used both to add a task and to change
   // one. It is open whenever `app.taskEditor` is set and works on its own copy
-  // of the fields, so Cancel changes nothing.
+  // of the fields, so Cancel changes nothing. The title is always in view;
+  // the rest is in tabs: what the task is (tags, event, notes), its dates,
+  // and its reminders. Save keeps all of them, whichever tab is open.
   let busy = $state(false);
+  let tab = $state("details");
 
   let title = $state("");
   let notes = $state("");
@@ -74,6 +78,7 @@
 
   function fill(state: TaskEditorState) {
     adding = state.mode === "new";
+    tab = "details";
     call(commands.listEvents())
       .then((loaded) => (events = loaded))
       .catch((error) => app.fail(error));
@@ -234,124 +239,142 @@
         <Input type="text" maxlength={500} required bind:value={title} />
       </label>
 
-      <TagsField bind:spaceId bind:tags fixed={!adding} />
+      <Tabs.Root bind:value={tab} class="min-h-[24rem] min-w-0 gap-4">
+        <Tabs.List class="w-full" aria-label="Task sections">
+          <Tabs.Trigger value="details">Details</Tabs.Trigger>
+          <Tabs.Trigger value="dates">Dates</Tabs.Trigger>
+          <Tabs.Trigger value="reminders">
+            Reminders{#if reminders.length > 0}<span class="text-muted-foreground tabular-nums">
+                {reminders.length}
+              </span>{/if}
+          </Tabs.Trigger>
+        </Tabs.List>
 
-      <!-- Everything about when: the deadline, the time to work on it and
-           the day work starts, each optional. -->
-      <div class="group-box">
-        <span class="field-label">Dates</span>
+        <Tabs.Content class="grid min-w-0 content-start gap-4" value="details">
+          <TagsField bind:spaceId bind:tags fixed={!adding} />
 
-        <div class="grid gap-2">
-          <span class="text-sm font-medium">{repeat ? "Last day" : "Due"}</span>
-          {#if cfp && !repeat}
-            <label class="flex items-start gap-2 text-sm">
-              <Checkbox
-                class="mt-0.5"
-                checked={dueAtCfp}
-                onCheckedChange={(checked) => (dueAtCfp = checked)}
-              />
-              <span>
-                At the CFP deadline
-                <span class="hint block">
-                  {cfpText}. The task moves with the deadline if it changes.
-                </span>
-              </span>
+          {#if events.length > 0}
+            <label class="field">
+              <span class="field-label">Event</span>
+              <NativeSelect.Root class="w-full" bind:value={eventId}>
+                <NativeSelect.Option value="">None</NativeSelect.Option>
+                {#each events as event (event.id)}
+                  <NativeSelect.Option value={event.id}>
+                    {event.title} · {eventDates(event, localToday())}
+                  </NativeSelect.Option>
+                {/each}
+              </NativeSelect.Root>
+              <span class="hint">A task that belongs to an event is deleted along with it.</span>
             </label>
           {/if}
-          {#if repeat}
-            <DateField bind:value={() => date, setDate} label="Last day" emptyLabel="No last day" />
-            <p class="hint">Left empty, the task repeats until you delete it.</p>
-          {:else if !followsCfp}
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <DateField bind:value={() => date, setDate} label="Due date" />
-              <TimeField bind:value={() => time, setTime} label="Due time" />
-            </div>
-            {#if date && time}
-              <ZoneChoice bind:value={zone} pinned={`Due at ${clock(time)} in ${zone}`} />
-            {/if}
-          {/if}
-        </div>
 
-        <div class="grid gap-2 border-t pt-3">
-          <span class="text-sm font-medium">Work on it</span>
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <DateField
-              bind:value={() => workDate, setWorkDate}
-              label="Day to work on it"
-              emptyLabel="Add a day"
-            />
-            <TimeField bind:value={() => workTime, setWorkTime} label="Time to work on it" />
-          </div>
-          {#if workDate}
-            <NativeSelect.Root class="w-full" aria-label="Repeat" bind:value={repeat}>
-              <NativeSelect.Option value="">Does not repeat</NativeSelect.Option>
-              <NativeSelect.Option value="daily">Every day</NativeSelect.Option>
-              <NativeSelect.Option value="weekdays">Weekdays (Mon–Fri)</NativeSelect.Option>
-              <NativeSelect.Option value="weekly">
-                Every week on {weekdayName(workDate)}
-              </NativeSelect.Option>
-            </NativeSelect.Root>
-          {/if}
-          {#if workDate && workTime}
-            <ZoneChoice bind:value={workZone} pinned={`At ${clock(workTime)} in ${workZone}`} />
-          {/if}
-          <p class="hint">
+          <label class="field">
+            <span class="field-label">Notes</span>
+            <Textarea rows={5} bind:value={notes} />
+          </label>
+        </Tabs.Content>
+
+        <!-- Everything about when: the deadline, the time to work on it and
+             the day work starts, each optional. -->
+        <Tabs.Content class="grid min-w-0 content-start gap-4" value="dates">
+          <div class="grid gap-2">
+            <span class="field-label">{repeat ? "Last day" : "Due"}</span>
+            {#if cfp && !repeat}
+              <label class="flex items-start gap-2 text-sm">
+                <Checkbox
+                  class="mt-0.5"
+                  checked={dueAtCfp}
+                  onCheckedChange={(checked) => (dueAtCfp = checked)}
+                />
+                <span>
+                  At the CFP deadline
+                  <span class="hint block">
+                    {cfpText}. The task moves with the deadline if it changes.
+                  </span>
+                </span>
+              </label>
+            {/if}
             {#if repeat}
-              The task shows on each of its days from this one, at this time if you set one, and is
-              ticked off day by day. A day that passes without it shows as missed.
-            {:else}
-              The task shows on this day in the calendar, at this time if you set one, as well as on
-              its due day. With a day set, it can repeat.
+              <DateField
+                bind:value={() => date, setDate}
+                label="Last day"
+                emptyLabel="No last day"
+              />
+              <p class="hint">Left empty, the task repeats until you delete it.</p>
+            {:else if !followsCfp}
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <DateField bind:value={() => date, setDate} label="Due date" />
+                <TimeField bind:value={() => time, setTime} label="Due time" />
+              </div>
+              {#if date && time}
+                <ZoneChoice bind:value={zone} pinned={`Due at ${clock(time)} in ${zone}`} />
+              {/if}
             {/if}
-          </p>
-        </div>
+          </div>
 
-        {#if !repeat}
           <div class="grid gap-2 border-t pt-3">
-            <span class="text-sm font-medium">Start working</span>
-            <DateField bind:value={startDate} label="Start working" emptyLabel="Add start date" />
+            <span class="field-label">Work on it</span>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <DateField
+                bind:value={() => workDate, setWorkDate}
+                label="Day to work on it"
+                emptyLabel="Add a day"
+              />
+              <TimeField bind:value={() => workTime, setWorkTime} label="Time to work on it" />
+            </div>
+            {#if workDate}
+              <NativeSelect.Root class="w-full" aria-label="Repeat" bind:value={repeat}>
+                <NativeSelect.Option value="">Does not repeat</NativeSelect.Option>
+                <NativeSelect.Option value="daily">Every day</NativeSelect.Option>
+                <NativeSelect.Option value="weekdays">Weekdays (Mon–Fri)</NativeSelect.Option>
+                <NativeSelect.Option value="weekly">
+                  Every week on {weekdayName(workDate)}
+                </NativeSelect.Option>
+              </NativeSelect.Root>
+            {/if}
+            {#if workDate && workTime}
+              <ZoneChoice bind:value={workZone} pinned={`At ${clock(workTime)} in ${workZone}`} />
+            {/if}
             <p class="hint">
-              From this day until it is done, the task shows on today in the calendar as well as on
-              its due day. Left empty, that is
-              {app.settings.leadDays === 0
-                ? "the due day itself"
-                : `${app.settings.leadDays} ${app.settings.leadDays === 1 ? "day" : "days"} before it is due`}.
+              {#if repeat}
+                The task shows on each of its days from this one, at this time if you set one, and
+                is ticked off day by day. A day that passes without it shows as missed.
+              {:else}
+                The task shows on this day in the calendar, at this time if you set one, as well as
+                on its due day. With a day set, it can repeat.
+              {/if}
             </p>
           </div>
-        {/if}
-      </div>
 
-      <div class="field">
-        <span class="field-label">Remind me</span>
-        <RemindersField
-          bind:value={reminders}
-          timed={reminderTimed}
-          dated={followsCfp || date !== "" || workDate !== ""}
-        />
-        {#if reminders.length > 0 && remindedOf === "work" && (date !== "" || followsCfp)}
-          <p class="hint">Counted back from the time to work on it, not from when it is due.</p>
-        {/if}
-      </div>
+          {#if !repeat}
+            <div class="grid gap-2 border-t pt-3">
+              <span class="field-label">Start working</span>
+              <DateField bind:value={startDate} label="Start working" emptyLabel="Add start date" />
+              <p class="hint">
+                From this day until it is done, the task shows on today in the calendar as well as
+                on its due day. Left empty, that is
+                {app.settings.leadDays === 0
+                  ? "the due day itself"
+                  : `${app.settings.leadDays} ${app.settings.leadDays === 1 ? "day" : "days"} before it is due`}.
+              </p>
+            </div>
+          {/if}
+        </Tabs.Content>
 
-      {#if events.length > 0}
-        <label class="field">
-          <span class="field-label">Event</span>
-          <NativeSelect.Root class="w-full" bind:value={eventId}>
-            <NativeSelect.Option value="">None</NativeSelect.Option>
-            {#each events as event (event.id)}
-              <NativeSelect.Option value={event.id}>
-                {event.title} · {eventDates(event, localToday())}
-              </NativeSelect.Option>
-            {/each}
-          </NativeSelect.Root>
-          <span class="hint">A task that belongs to an event is deleted along with it.</span>
-        </label>
-      {/if}
-
-      <label class="field">
-        <span class="field-label">Notes</span>
-        <Textarea rows={5} bind:value={notes} />
-      </label>
+        <Tabs.Content class="grid min-w-0 content-start gap-4" value="reminders">
+          <div class="field">
+            <span class="field-label">Remind me</span>
+            <RemindersField
+              bind:value={reminders}
+              timed={reminderTimed}
+              dated={followsCfp || date !== "" || workDate !== ""}
+            />
+            {#if reminders.length > 0 && remindedOf === "work" && (date !== "" || followsCfp)}
+              <p class="hint">Counted back from the time to work on it, not from when it is due.</p>
+            {/if}
+          </div>
+        </Tabs.Content>
+      </Tabs.Root>
 
       <Dialog.Footer class="sm:justify-between">
         {#if adding}

@@ -94,6 +94,14 @@ repos:
         always_run: true
         pass_filenames: false
 
+      - id: frontend-tests
+        name: frontend unit tests (vitest)
+        entry: pnpm --filter frontend test
+        language: system
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false
+
       - id: bindings-up-to-date
         name: TypeScript bindings match the Rust commands
         # The tests above regenerate the file; any difference was not committed.

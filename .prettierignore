@@ -1,6 +1,8 @@
 # Generated
 /frontend/build
 /frontend/.svelte-kit
+/frontend/test-results
+/frontend/playwright-report
 /frontend/src/lib/bindings.ts
 # shadcn-svelte components and config, kept as its CLI writes them
 /frontend/src/lib/components/ui

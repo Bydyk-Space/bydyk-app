@@ -27,6 +27,7 @@ use zeroize::Zeroizing;
 
 use crate::error::CommandError;
 use crate::feeds::{self, Fetcher};
+use crate::updates::{self, UpdateStatus, Updates};
 
 pub(crate) struct AppState {
     pub(crate) vault: Mutex<Vault>,
@@ -649,6 +650,43 @@ pub(crate) fn set_start_at_login(app: AppHandle, enabled: bool) -> CommandResult
     changed
         .map_err(|e| CommandError::internal(format!("could not change the login setting: {e}")))?;
     start_at_login(app)
+}
+
+// ----------------------------------------------------------------- updates
+
+/// The version running and any newer one found. `null` in a development
+/// build, which never updates itself; then updating is not offered.
+#[tauri::command(async)]
+pub(crate) fn update_status(app: AppHandle, updates: State<'_, Updates>) -> Option<UpdateStatus> {
+    (!cfg!(debug_assertions)).then(|| updates.status(&app))
+}
+
+/// Looks for a newer version now, whatever the setting says.
+#[tauri::command]
+pub(crate) async fn check_for_update(app: AppHandle) -> Option<UpdateStatus> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    Some(updates::check(&app).await)
+}
+
+/// Installs the newer version found and restarts into it. Returns only if
+/// that failed; the status then says why.
+#[tauri::command]
+pub(crate) async fn install_update(app: AppHandle) -> Option<UpdateStatus> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    Some(updates::install(&app).await)
+}
+
+/// Sets whether Bydyk looks for a newer version by itself.
+#[tauri::command(async)]
+pub(crate) fn set_check_updates(
+    state: State<'_, AppState>,
+    check_updates: bool,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_check_updates(check_updates)?)
 }
 
 // ---------------------------------------------------------------- settings

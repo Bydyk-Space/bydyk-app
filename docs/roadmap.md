@@ -129,6 +129,7 @@ Decided 15 December 2026: events do not repeat. Left out of this step: a day vie
 
 - Signed and notarised installers; Linux packages.
 - Auto-update.
+  - 24 December 2026: built with Tauri's updater plugin. Release builds check GitHub at launch and daily (Settings switch, on by default) and install on request; releases carry a signed archive and `latest.json`; the Homebrew cask is marked `auto_updates`. Open: an end-to-end update between two real releases.
 - First-run onboarding, including the recovery code.
 - Backup and restore. (A plain-format export was dropped on 18 December 2026.)
   - 18 December 2026: daily and on-request backups and restore are built (engine tested; Settings screen checked in a headless browser). Open: restore on a fresh installation with the recovery code.

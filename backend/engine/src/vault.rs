@@ -616,6 +616,20 @@ impl Vault {
             .unwrap_or(false)
     }
 
+    pub fn set_check_updates(&mut self, check_updates: bool) -> Result<Settings> {
+        let open = self.opened()?;
+        settings::set_check_updates(&open.conn, check_updates)?;
+        settings::load(&open.conn)
+    }
+
+    /// Whether Bydyk may look for a newer version by itself. Without an open
+    /// vault the user's choice cannot be read, so it does not.
+    pub fn checks_updates(&self) -> bool {
+        self.opened()
+            .and_then(|open| settings::check_updates(&open.conn))
+            .unwrap_or(false)
+    }
+
     // ---------------------------------------------------------- reminders
 
     /// The reminders that have come due since the last call, oldest first.

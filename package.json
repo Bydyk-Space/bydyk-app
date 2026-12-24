@@ -14,6 +14,8 @@
     "lint": "prettier --check . && pnpm --filter frontend lint",
     "format": "prettier --write . && cargo fmt --all",
     "test": "cargo test --workspace",
+    "test:frontend": "pnpm --filter frontend test",
+    "test:ui": "pnpm --filter frontend test:ui",
     "bindings": "cargo test -p app export_bindings"
   },
   "devDependencies": {

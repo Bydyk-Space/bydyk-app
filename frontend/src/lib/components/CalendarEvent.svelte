@@ -14,16 +14,18 @@
 
   // An event on one of its days in the calendar. As a card (week view) it
   // shows its times, place and type; as a chip (month view) it is one short
-  // line. An event that runs on into the next day, or came from the previous
+  // line; as a block (time grid) it fills the box its hours give it, with
+  // its start time and title starting at the same place whatever its size. An event that runs on into the next day, or came from the previous
   // one, reaches the edge of its day on that side so the days read as one bar.
   let {
     entry,
     variant,
     faded = false,
     standIn = false,
+    shape = "stack",
   }: {
     entry: EventEntry;
-    variant: "card" | "chip";
+    variant: "card" | "chip" | "block";
     /** Drawn lighter: a day outside the month on screen. */
     faded?: boolean;
     /**
@@ -31,6 +33,11 @@
      * takes on another day, so the days of an event below it line up.
      */
     standIn?: boolean;
+    /**
+     * How a block is laid out, by the room it has: its time above its title,
+     * both on one line, or the title alone where it is too narrow for more.
+     */
+    shape?: "stack" | "line" | "narrow";
   } = $props();
 
   let event = $derived(entry.event);
@@ -105,6 +112,41 @@
         <span class={["block truncate text-xs opacity-75", event.past && "line-through"]}>
           {detail}
         </span>
+      {/if}
+    </button>
+  {:else if variant === "block"}
+    <button
+      class={[
+        // The unseen border keeps its text level with a feed event's, which has one.
+        "flex size-full cursor-pointer overflow-hidden rounded border border-transparent text-left text-xs leading-4",
+        shape === "line" ? "items-start gap-1" : "flex-col",
+        shape === "narrow" ? "px-1" : "px-1.5",
+        colours,
+        event.past && "opacity-60",
+      ]}
+      type="button"
+      title={eventSummary(event)}
+      onclick={edit}
+      oncontextmenu={showMenu}
+    >
+      {#if shape !== "narrow" && entry.starts}
+        <span class="flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums">
+          <TagMark tags={event.tags} />
+          <span class={["opacity-75", event.past && "line-through"]}>{clock(entry.starts)}</span>
+        </span>
+      {/if}
+      <span class="sr-only">{event.past ? "Past event" : "Event"}:</span>
+      <span
+        class={[
+          "min-w-0 font-medium",
+          shape === "line" ? "truncate" : "wrap-anywhere",
+          event.past && "line-through",
+        ]}
+      >
+        {event.title}
+      </span>
+      {#if shape === "stack" && detail}
+        <span class={["truncate opacity-75", event.past && "line-through"]}>{detail}</span>
       {/if}
     </button>
   {:else}

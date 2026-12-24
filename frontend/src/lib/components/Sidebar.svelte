@@ -12,6 +12,7 @@
   import SpaceDialog from "./SpaceDialog.svelte";
   import SpaceIcon from "./SpaceIcon.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
+  import UpdateNotice from "./UpdateNotice.svelte";
   import { Button } from "./ui/button/index.ts";
 
   let { onnavigate }: { onnavigate?: () => void } = $props();
@@ -207,6 +208,7 @@
       </a>
     </li>
   </ul>
+  <UpdateNotice />
 </nav>
 
 <SpaceDialog bind:open={addingSpace} oncreated={onnavigate} />

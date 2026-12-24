@@ -1,0 +1,186 @@
+// Stands in for the Rust backend, so the frontend can be tested in a plain
+// browser: the app's commands are answered from what a test hands over.
+// The records are typed by the generated bindings, so they cannot fall out
+// of step with what the real backend sends.
+
+import type { Page } from "@playwright/test";
+
+import type {
+  Backups,
+  Day,
+  Entry,
+  Event,
+  ExternalEvent,
+  Settings,
+  Space,
+  Status,
+  UpdateStatus,
+} from "../src/lib/bindings.ts";
+
+const SPACE = "space-work";
+
+export const space: Space = {
+  id: SPACE,
+  name: "Work",
+  icon: "briefcase",
+  tags: [{ id: SPACE, spaceId: SPACE, name: "Work", color: "steel", items: 0, onlyTagOf: 0 }],
+  isInbox: true,
+  visible: true,
+  openTasks: 0,
+  events: 0,
+  feeds: 0,
+};
+
+export const settings: Settings = {
+  theme: "light",
+  weekStart: "monday",
+  timeFormat: "twentyFourHour",
+  textSize: "medium",
+  leadDays: 7,
+  reminderTime: "09:00",
+  reminderPreset: [10, 1],
+  keepRunning: true,
+  checkUpdates: true,
+  defaultZone: null,
+};
+
+type Times = { date: string; starts?: string; ends?: string; until?: string };
+
+/** One of the app's own events, as the calendar lists it on its first day. */
+export function ownEvent(title: string, at: Times, more: Partial<Event> = {}): Entry {
+  const when = {
+    startDate: at.date,
+    endDate: at.until ?? at.date,
+    startTime: at.starts ?? null,
+    endTime: at.ends ?? null,
+  };
+  const event: Event = {
+    id: `event-${title}`,
+    spaceId: SPACE,
+    tags: [SPACE],
+    title,
+    notes: "",
+    location: "",
+    when: { ...when, zone: null },
+    local: when,
+    eventType: "other",
+    conferenceStatus: "attending",
+    taskCount: 0,
+    past: false,
+    reminders: [],
+    cfp: null,
+    ...more,
+  };
+  return { kind: "event", event, day: 1, days: 1, starts: when.startTime, ends: when.endTime };
+}
+
+/** An event from a linked calendar. */
+export function feedEvent(title: string, at: Times): Entry {
+  const event: ExternalEvent = {
+    id: `feed-event-${title}`,
+    feedId: "feed",
+    feedName: "Team calendar",
+    spaceId: SPACE,
+    tags: [SPACE],
+    title,
+    location: "",
+    notes: "",
+    local: {
+      startDate: at.date,
+      endDate: at.date,
+      startTime: at.starts ?? null,
+      endTime: at.ends ?? null,
+    },
+    past: false,
+    response: null,
+  };
+  return { kind: "external", event, day: 1, days: 1, starts: at.starts, ends: at.ends };
+}
+
+const backups: Backups = { folder: "/backups", lastDaily: null, daily: 0 };
+
+/** Why the stand-in for the backend refuses to update. */
+export const UPDATE_FAILS = "GitHub could not be reached; you may be offline.";
+
+/**
+ * Answers the app's commands in `page` from now on. `days` are the days
+ * that have something on them; every other day asked for is empty. `update`
+ * is what the updater reports; without it, updating is not offered, as in a
+ * development build. Installing an update always fails with `UPDATE_FAILS`.
+ */
+export async function mockBackend(
+  page: Page,
+  {
+    today,
+    days,
+    settings: chosen = settings,
+    update = null,
+  }: { today: string; days: Day[]; settings?: Settings; update?: UpdateStatus | null },
+) {
+  const status: Status = { state: "ready", recoveryCodeAcknowledged: true };
+  await page.addInitScript(
+    ({ today, days, settings, spaces, status, update, backups, updateFails }) => {
+      const entriesOn = new Map(days.map((day) => [day.date, day.entries]));
+      const two = (value: number) => String(value).padStart(2, "0");
+      let current = settings;
+      const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
+        app_status: () => status,
+        get_settings: () => current,
+        list_spaces: () => spaces,
+        missed_reminders: () => [],
+        backups: () => backups,
+        // As in a development build: not something the app can set.
+        start_at_login: () => null,
+        update_status: () => update,
+        check_for_update: () => update && { ...update, checked: true },
+        install_update: () => update && { ...update, error: updateFails },
+        set_check_updates: ({ checkUpdates }) =>
+          (current = { ...current, checkUpdates: checkUpdates === true }),
+        calendar: ({ from, to }) => {
+          const out = [];
+          const day = new Date(`${from}T00:00:00`);
+          for (;;) {
+            const date = `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+            if (date > (to ?? "")) break;
+            out.push({ date, entries: entriesOn.get(date) ?? [] });
+            day.setDate(day.getDate() + 1);
+          }
+          return { today, days: out };
+        },
+        // A problem the app reports about itself fails the test that sees it.
+        report_frontend_error: ({ message }) => console.error(`reported by the app: ${message}`),
+      };
+      Object.assign(window, {
+        __TAURI_INTERNALS__: {
+          invoke: async (command: string, args?: Record<string, unknown>) => {
+            const answer = answers[command];
+            if (answer) return answer(args ?? {});
+            console.error(`a command the test does not answer: ${command}`);
+            throw { code: "internal", message: `not answered in this test: ${command}` };
+          },
+          transformCallback: () => 0,
+        },
+      });
+    },
+    {
+      today,
+      days,
+      settings: chosen,
+      spaces: [space],
+      status,
+      update,
+      backups,
+      updateFails: UPDATE_FAILS,
+    },
+  );
+}
+
+/** Collects what goes wrong in the page, for a test to check at its end. */
+export function problemsOf(page: Page): string[] {
+  const problems: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(message.text());
+  });
+  page.on("pageerror", (error) => problems.push(error.message));
+  return problems;
+}

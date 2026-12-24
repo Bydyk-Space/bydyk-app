@@ -18,6 +18,7 @@ const TEXT_SIZE: &str = "text_size";
 const REMINDER_TIME: &str = "reminder_time";
 const KEEP_RUNNING: &str = "keep_running";
 const REMINDER_PRESET: &str = "reminder_preset";
+const CHECK_UPDATES: &str = "check_updates";
 
 /// When of a day an item without a time is reminded about, unless changed.
 const DEFAULT_REMINDER_TIME: Time = Time::constant(9, 0, 0, 0);
@@ -169,6 +170,8 @@ pub struct Settings {
     pub reminder_preset: Vec<u32>,
     /// Closing the window leaves Bydyk running, so reminders keep coming.
     pub keep_running: bool,
+    /// Bydyk looks for a newer version by itself, at launch and once a day.
+    pub check_updates: bool,
     /// IANA zone name offered for a task's or event's time when one is first set.
     /// `None` leaves the zone empty, so the time follows the user.
     pub default_zone: Option<String>,
@@ -196,6 +199,7 @@ pub fn load(conn: &Connection) -> Result<Settings> {
         reminder_time: crate::dates::format_time(reminder_time(conn)?),
         reminder_preset: reminder_preset(conn)?,
         keep_running: keep_running(conn)?,
+        check_updates: check_updates(conn)?,
         default_zone: get(conn, DEFAULT_ZONE)?.filter(|zone| !zone.is_empty()),
     })
 }
@@ -271,6 +275,19 @@ pub fn keep_running(conn: &Connection) -> Result<bool> {
 
 pub fn set_keep_running(conn: &Connection, keep_running: bool) -> Result<()> {
     set(conn, KEEP_RUNNING, if keep_running { "yes" } else { "no" })
+}
+
+/// Whether Bydyk looks for a newer version by itself. It does unless turned off.
+pub fn check_updates(conn: &Connection) -> Result<bool> {
+    Ok(get(conn, CHECK_UPDATES)?.as_deref() != Some("no"))
+}
+
+pub fn set_check_updates(conn: &Connection, check_updates: bool) -> Result<()> {
+    set(
+        conn,
+        CHECK_UPDATES,
+        if check_updates { "yes" } else { "no" },
+    )
 }
 
 pub fn set_text_size(conn: &Connection, text_size: TextSize) -> Result<()> {

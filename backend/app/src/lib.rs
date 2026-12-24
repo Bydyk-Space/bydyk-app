@@ -7,6 +7,7 @@ mod error;
 mod feeds;
 mod keychain;
 mod reminders;
+mod updates;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -95,6 +96,10 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::missed_reminders,
             commands::dismiss_missed_reminders,
             commands::set_default_zone,
+            commands::update_status,
+            commands::check_for_update,
+            commands::install_update,
+            commands::set_check_updates,
         ])
         // Commands resolve to `{ status: "ok", data } | { status: "error", error }`
         // so the error type reaches TypeScript too.
@@ -146,6 +151,7 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec![STARTED_AT_LOGIN]),
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(bridge.invoke_handler())
         // Closing the window leaves Bydyk running, so reminders keep
         // coming, unless the user turned that off or there is no open vault.
@@ -191,9 +197,11 @@ pub fn run() {
                 fetcher: feeds::Fetcher::new(),
                 startup_error,
             });
+            app.manage(updates::Updates::default());
             feeds::keep_fresh(app.handle().clone());
             reminders::keep_watch(app.handle().clone());
             backups::keep_daily(app.handle().clone());
+            updates::keep_checking(app.handle().clone());
 
             if let Err(e) = tray(app.handle()) {
                 log::warn!("no tray icon: {e}");

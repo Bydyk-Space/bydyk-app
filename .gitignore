@@ -13,6 +13,10 @@ node_modules/
 /frontend/.svelte-kit/
 vite.config.*.timestamp-*
 
+# What a browser test run leaves behind
+/frontend/test-results/
+/frontend/playwright-report/
+
 # Rust build output
 /target/
 

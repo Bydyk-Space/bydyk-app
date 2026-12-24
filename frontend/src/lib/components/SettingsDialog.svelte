@@ -92,6 +92,18 @@
     app.setKeepRunning(keepRunning).catch((error) => app.fail(error));
   }
 
+  function chooseCheckUpdates(checkUpdates: boolean) {
+    app.setCheckUpdates(checkUpdates).catch((error) => app.fail(error));
+  }
+
+  function checkForUpdate() {
+    app.checkForUpdate().catch((error) => app.fail(error));
+  }
+
+  function installUpdate() {
+    app.installUpdate().catch((error) => app.fail(error));
+  }
+
   // Kept by the system, not in Bydyk's settings; null where it cannot be
   // set (a development build), and then the choice is not offered.
   let startAtLogin = $state<boolean | null>(null);
@@ -210,6 +222,53 @@
           />
           <p class="hint">Everything in the window grows or shrinks with the text.</p>
         </div>
+
+        <!-- Not offered in a development build, which never updates itself. -->
+        {#if app.update}
+          <div class="grid gap-3">
+            <span class="field-label">Updates</span>
+            <p class="text-sm" aria-live="polite">
+              This is Bydyk {app.update.current}.
+              {#if app.update.available}
+                Version {app.update.available} is available.
+              {:else if app.update.checked}
+                It is up to date.
+              {/if}
+            </p>
+            {#if app.update.error}
+              <p class="error-note">{app.update.error}</p>
+            {/if}
+            <div class="flex flex-wrap items-center gap-2">
+              {#if app.update.available}
+                <Button size="sm" disabled={app.updating} onclick={installUpdate}>
+                  {app.updating ? "Updating…" : "Update and restart"}
+                </Button>
+              {/if}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={app.checkingForUpdate || app.updating}
+                onclick={checkForUpdate}
+              >
+                {app.checkingForUpdate ? "Checking…" : "Check now"}
+              </Button>
+            </div>
+            <label class="flex items-start gap-2 text-sm">
+              <Checkbox
+                class="mt-0.5"
+                checked={app.settings.checkUpdates}
+                onCheckedChange={chooseCheckUpdates}
+              />
+              <span>
+                Look for new versions automatically
+                <span class="hint block">
+                  When Bydyk starts and once a day, it asks GitHub whether there is a newer release.
+                  Nothing about you or your data is sent. Updating is always your choice.
+                </span>
+              </span>
+            </label>
+          </div>
+        {/if}
       </Tabs.Content>
 
       <Tabs.Content class="grid min-w-0 content-start gap-5" value="datetime">

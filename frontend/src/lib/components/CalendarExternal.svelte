@@ -13,9 +13,10 @@
     variant,
     faded = false,
     standIn = false,
+    shape = "stack",
   }: {
     entry: ExternalEntry;
-    variant: "card" | "chip";
+    variant: "card" | "chip" | "block";
     /** Drawn lighter: a day outside the month on screen. */
     faded?: boolean;
     /**
@@ -23,6 +24,11 @@
      * takes on another day, so the days of an event below it line up.
      */
     standIn?: boolean;
+    /**
+     * How a block is laid out, by the room it has: its time above its title,
+     * both on one line, or the title alone where it is too narrow for more.
+     */
+    shape?: "stack" | "line" | "narrow";
   } = $props();
 
   let event = $derived(entry.event);
@@ -82,6 +88,46 @@
         <span
           class={["text-muted-foreground block truncate text-xs", event.past && "line-through"]}
         >
+          {detail}
+        </span>
+      {/if}
+    </button>
+  {:else if variant === "block"}
+    <!-- On the time grid: laid out as one of Bydyk's own events is there. -->
+    <button
+      class={[
+        "bg-background hover:bg-muted flex size-full cursor-pointer overflow-hidden rounded border text-left text-xs leading-4",
+        shape === "line" ? "items-start gap-1" : "flex-col",
+        shape === "narrow" ? "px-1" : "px-1.5",
+        event.past && "opacity-60",
+      ]}
+      type="button"
+      title={tooltip}
+      onclick={() => (app.externalEvent = event)}
+      oncontextmenu={showMenu}
+    >
+      {#if shape !== "narrow" && entry.starts}
+        <span class="flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums">
+          <TagMark tags={event.tags} />
+          <span class={["text-muted-foreground", event.past && "line-through"]}>
+            {clock(entry.starts)}
+          </span>
+        </span>
+      {/if}
+      <span class="sr-only">
+        {event.past ? "Past calendar feed event" : "Calendar feed event"}:
+      </span>
+      <span
+        class={[
+          "min-w-0 font-medium",
+          shape === "line" ? "truncate" : "wrap-anywhere",
+          event.past && "line-through",
+        ]}
+      >
+        {event.title}
+      </span>
+      {#if shape === "stack" && detail}
+        <span class={["text-muted-foreground truncate", event.past && "line-through"]}>
           {detail}
         </span>
       {/if}

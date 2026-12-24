@@ -210,6 +210,20 @@ export const commands = {
 	dismissMissedReminders: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("dismiss_missed_reminders", undefined, options)),
 	/** Sets the time zone offered for a task's or event's time, or clears it with `null`. */
 	setDefaultZone: (zone: string | null, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_default_zone", { zone }, options)),
+	/**
+	 * The version running and any newer one found. `null` in a development
+	 * build, which never updates itself; then updating is not offered.
+	 */
+	updateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus | null>("update_status", undefined, options),
+	/** Looks for a newer version now, whatever the setting says. */
+	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus | null>("check_for_update", undefined, options),
+	/**
+	 * Installs the newer version found and restarts into it. Returns only if
+	 * that failed; the status then says why.
+	 */
+	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus | null>("install_update", undefined, options),
+	/** Sets whether Bydyk looks for a newer version by itself. */
+	setCheckUpdates: (checkUpdates: boolean, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_check_updates", { checkUpdates }, options)),
 };
 
 /** Built-in Tauri events */
@@ -678,6 +692,8 @@ export type Settings = {
 	reminderPreset: number[],
 	/**  Closing the window leaves Bydyk running, so reminders keep coming. */
 	keepRunning: boolean,
+	/**  Bydyk looks for a newer version by itself, at launch and once a day. */
+	checkUpdates: boolean,
 	/**
 	 *  IANA zone name offered for a task's or event's time when one is first set.
 	 *  `None` leaves the zone empty, so the time follows the user.
@@ -886,6 +902,18 @@ export type TrashedTask = {
 
 /**  What the user has to provide to unlock. */
 export type Unlock = "passphrase" | "recoveryCode";
+
+/**  Where Bydyk stands, for the window. */
+export type UpdateStatus = {
+	/**  The version running now. */
+	current: string,
+	/**  A newer version that can be installed, once a check has found one. */
+	available?: string | null,
+	/**  Whether a check has succeeded since launch, so "up to date" can be said. */
+	checked: boolean,
+	/**  Why the last check or update failed, worded to be shown. */
+	error?: string | null,
+};
 
 /**  The day the calendar's weeks begin on. */
 export type WeekStart = "monday" | "sunday" | "saturday";

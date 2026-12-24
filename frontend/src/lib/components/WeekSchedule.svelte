@@ -18,12 +18,12 @@
   let { days, today, space }: { days: Day[]; today: string; space?: Space } = $props();
 
   const HOUR = 60;
-  /** The height of a line of text in an event too small for a card. */
-  const LINE_PX = 14;
+  /** The height of a line of text in an event on the grid. */
+  const LINE_PX = 16;
+  /** What an event's box spends on its edges. */
+  const BLOCK_EDGE_PX = 4;
   /** An hour is never shorter than this: half of it still holds a line. */
-  const HOUR_MIN_PX = 36;
-  /** An event shorter than this on screen is one line; a taller one is a card. */
-  const CARD_PX = 44;
+  const HOUR_MIN_PX = 40;
 
   let allDay = $derived(
     days.map((day) => ({ ...day, entries: day.entries.filter((entry) => !isTimed(entry)) })),
@@ -107,7 +107,8 @@
       </section>
     {/each}
 
-    <div class="relative border-r" bind:clientHeight={gridHeight}>
+    <!-- `data-hours` is how the tests find the scale among the events' own times. -->
+    <div class="relative border-r" data-hours bind:clientHeight={gridHeight}>
       {@render hourLabels()}
     </div>
     {#each days as day, index (day.date)}
@@ -136,29 +137,21 @@
     {/if}
     {#each timed[index] ?? [] as block (block.key)}
       {@const height = ((block.end - block.start) / HOUR) * hourHeight}
-      <!-- A card needs room: a short event, or one sharing its hours with
-           others, is a single line, and the narrowest drop the time too. -->
-      {@const variant = height >= CARD_PX && block.columns === 1 ? "card" : "chip"}
+      <!-- By the room it has: three or more abreast show the title alone,
+           and one too short for two lines puts its time and title on one. -->
+      {@const shape =
+        block.columns > 2 ? "narrow" : height >= 2 * LINE_PX + BLOCK_EDGE_PX ? "stack" : "line"}
       <ul
-        class={[
-          "absolute p-px [&_button]:size-full [&_button]:overflow-hidden [&_button.block]:flex [&_button.block]:flex-col [&_button.flex]:py-0 [&_button.flex]:leading-3.5 [&_.self-center]:mt-[3px] [&_.self-center]:self-start",
-          // A line with room under it puts the title below its time.
-          height >= 2 * LINE_PX &&
-            block.columns <= 2 &&
-            "[&_button.flex]:flex-wrap [&_button.flex]:content-start [&_button.flex>.truncate]:max-w-full",
-          // Three or more abreast leave room for little but the title.
-          block.columns > 2 &&
-            "[&_.self-center]:hidden [&_.tabular-nums]:hidden! [&_.truncate]:break-all [&_.truncate]:whitespace-normal [&_button]:px-1",
-        ]}
+        class="absolute p-px"
         style:top={share(block.start)}
         style:height={`${((block.end - block.start) / (hours.length * HOUR)) * 100}%`}
         style:left={`${(block.column / block.columns) * 100}%`}
         style:width={`${100 / block.columns}%`}
       >
         {#if block.entry.kind === "event"}
-          <CalendarEvent entry={block.entry} {variant} />
+          <CalendarEvent entry={block.entry} variant="block" {shape} />
         {:else}
-          <CalendarExternal entry={block.entry} {variant} />
+          <CalendarExternal entry={block.entry} variant="block" {shape} />
         {/if}
       </ul>
     {/each}

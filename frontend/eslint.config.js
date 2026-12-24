@@ -8,7 +8,14 @@ export default ts.config(
   {
     // The ui folder holds shadcn-svelte components, added and updated by its
     // CLI. They are type-checked, but kept as the CLI writes them.
-    ignores: ["build/", ".svelte-kit/", "src/lib/bindings.ts", "src/lib/components/ui/"],
+    ignores: [
+      "build/",
+      ".svelte-kit/",
+      "test-results/",
+      "playwright-report/",
+      "src/lib/bindings.ts",
+      "src/lib/components/ui/",
+    ],
   },
   js.configs.recommended,
   ...ts.configs.recommended,
