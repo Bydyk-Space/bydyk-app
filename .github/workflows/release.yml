@@ -43,7 +43,7 @@ jobs:
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v4
         with:

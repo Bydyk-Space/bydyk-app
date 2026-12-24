@@ -49,7 +49,7 @@ jobs:
       - name: Rust dependencies (advisories, licences, sources)
         uses: EmbarkStudios/cargo-deny-action@v2
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       # No cache: this job installs nothing, so there would be no store to save.
       - uses: actions/setup-node@v4
@@ -83,7 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       # The pnpm version comes from "packageManager" in package.json.
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v4
         with:
