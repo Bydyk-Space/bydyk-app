@@ -201,8 +201,8 @@ pub(crate) fn create(
 
 /// Gives a new space its first tag, named after it.
 ///
-/// The tag takes the space's id as its own, so the Inbox's tag is the same
-/// row on every device, like the Inbox itself.
+/// The tag takes the space's id as its own, so Home's tag is the same
+/// row on every device, like Home itself.
 pub(crate) fn create_first(
     writer: &mut Writer<'_>,
     space_id: &str,

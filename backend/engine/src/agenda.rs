@@ -18,7 +18,7 @@
 //! 1. events that cover more than one day, each in its lane (see below);
 //! 2. one-day events with no start time, by title, own and feed events alike;
 //! 3. whatever has a time, in time order, an event before a task at the same time;
-//! 4. tasks without a time, grouped by space (Inbox first, then spaces in
+//! 4. tasks without a time, grouped by space (Home first, then spaces in
 //!    their order), each group in manual order;
 //! 5. on today, the tasks being worked on.
 //!

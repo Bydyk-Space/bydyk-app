@@ -54,7 +54,7 @@ export const commands = {
 	 */
 	reportFrontendError: (message: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("report_frontend_error", { message }, options),
 	/**
-	 * Live spaces, the Inbox first, with their tags and their open-task and
+	 * Live spaces, Home first, with their tags and their open-task and
 	 * event counts.
 	 */
 	listSpaces: (options?: InvokeOptions) => typedError<Space[], CommandError>(__TAURI_INVOKE("list_spaces", undefined, options)),
@@ -224,6 +224,11 @@ export const commands = {
 	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus | null>("install_update", undefined, options),
 	/** Sets whether Bydyk looks for a newer version by itself. */
 	setCheckUpdates: (checkUpdates: boolean, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_check_updates", { checkUpdates }, options)),
+};
+
+/** Events */
+export const events = {
+	showUpdates: makeEvent<ShowUpdates, ShowUpdates>("show-updates"),
 };
 
 /** Built-in Tauri events */
@@ -561,7 +566,7 @@ export type LocalWhen = {
 /**  What is needed to add an event. */
 export type NewEvent = {
 	title: string,
-	/**  Defaults to the Inbox. */
+	/**  Defaults to Home. */
 	spaceId?: string | null,
 	/**  Tags of that space. Left empty, the event gets the space's first tag. */
 	tags: string[],
@@ -582,7 +587,7 @@ export type NewFeed = {
 	url: string,
 	/**  Left empty, the calendar's own name is used once it has been fetched. */
 	name?: string | null,
-	/**  Defaults to the Inbox. */
+	/**  Defaults to Home. */
 	spaceId?: string | null,
 	/**  Tags of that space. Left empty, the feed gets the space's first tag. */
 	tags: string[],
@@ -598,7 +603,7 @@ export type NewFeed = {
 /**  What is needed to add a task. */
 export type NewTask = {
 	title: string,
-	/**  Defaults to the Inbox. */
+	/**  Defaults to Home. */
 	spaceId?: string | null,
 	/**  Tags of that space. Left empty, the task gets the space's first tag. */
 	tags: string[],
@@ -701,12 +706,18 @@ export type Settings = {
 	defaultZone?: string | null,
 };
 
+/**
+ *  Tells the window to open Settings on its updates and look for a newer
+ *  version: what "Check for Updates…" in the macOS app menu does.
+ */
+export type ShowUpdates = null;
+
 export type Space = {
 	id: string,
 	name: string,
 	/**
 	 *  Shown beside its name, and as its switch in the calendar's filter.
-	 *  A space that never chose one has the inbox (the Inbox) or a folder.
+	 *  A space that never chose one has the house (Home) or a folder.
 	 */
 	icon: Icon,
 	/**
@@ -715,7 +726,7 @@ export type Space = {
 	 */
 	tags: Tag[],
 	/**  The built-in space that receives tasks created without one. It cannot be deleted. */
-	isInbox: boolean,
+	isHome: boolean,
 	/**  Whether the space is switched on in the calendar. */
 	visible: boolean,
 	/**  Tasks in the space that are neither completed nor deleted. */

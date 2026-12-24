@@ -6,7 +6,7 @@
 use engine::agenda::{Day, Entry};
 use engine::dates::{Due, Now};
 use engine::events::{ConferenceStatus, Event, EventEdit, EventType, NewEvent, When};
-use engine::ids::INBOX_SPACE_ID;
+use engine::ids::HOME_SPACE_ID;
 use engine::keystore::MemoryKeyStore;
 use engine::spaces::Removed;
 use engine::tasks::{NewTask, Task, TaskEdit};
@@ -209,7 +209,7 @@ fn an_event_is_created_with_every_field_and_read_back() {
 }
 
 #[test]
-fn an_event_without_a_space_or_type_goes_to_the_inbox_as_other() {
+fn an_event_without_a_space_or_type_goes_to_home_as_other() {
     let (_dir, mut vault) = vault();
     let event = add_event(
         &mut vault,
@@ -217,7 +217,7 @@ fn an_event_without_a_space_or_type_goes_to_the_inbox_as_other() {
         None,
         when("2026-12-15", "2026-12-15"),
     );
-    assert_eq!(event.space_id, INBOX_SPACE_ID);
+    assert_eq!(event.space_id, HOME_SPACE_ID);
     assert_eq!(event.event_type, EventType::Other);
 
     let mut edit = edit_of(&event);
@@ -860,14 +860,14 @@ fn deleting_a_space_takes_its_events_and_their_tasks() {
         Some(&speaking),
         when("2026-12-16", "2026-12-18"),
     );
-    // Linked to the event but kept in the Inbox.
+    // Linked to the event but kept in Home.
     let cfp = add_task(
         &mut vault,
         "Submit CFP",
         Some("2026-12-15"),
         Some(&conference.id),
     );
-    assert_eq!(cfp.space_id, INBOX_SPACE_ID);
+    assert_eq!(cfp.space_id, HOME_SPACE_ID);
     vault
         .create_task(&NewTask {
             title: "Update bio".into(),
@@ -911,7 +911,7 @@ fn deleting_a_space_takes_its_events_and_their_tasks() {
 }
 
 #[test]
-fn an_event_restored_after_its_space_was_deleted_returns_to_the_inbox() {
+fn an_event_restored_after_its_space_was_deleted_returns_to_home() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
     let event = add_event(
@@ -926,7 +926,7 @@ fn an_event_restored_after_its_space_was_deleted_returns_to_the_inbox() {
     vault.restore_event(&event.id).expect("restore");
     assert_eq!(
         vault.event(&event.id).expect("event").space_id,
-        INBOX_SPACE_ID
+        HOME_SPACE_ID
     );
 }
 

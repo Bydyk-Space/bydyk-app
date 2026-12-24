@@ -21,7 +21,7 @@ use crate::changes::Writer;
 use crate::dates::{self, Now};
 use crate::error::{Error, Result};
 use crate::events::{self, LocalWhen, Placement, When};
-use crate::ids::{INBOX_SPACE_ID, new_id};
+use crate::ids::{HOME_SPACE_ID, new_id};
 use crate::{ics, reminders, spaces, tags, text, trash};
 
 const TABLE: &str = "feeds";
@@ -109,7 +109,7 @@ pub struct NewFeed {
     pub url: String,
     /// Left empty, the calendar's own name is used once it has been fetched.
     pub name: Option<String>,
-    /// Defaults to the Inbox.
+    /// Defaults to Home.
     pub space_id: Option<String>,
     /// Tags of that space. Left empty, the feed gets the space's first tag.
     pub tags: Vec<String>,
@@ -369,7 +369,7 @@ pub(crate) fn create(writer: &mut Writer<'_>, new: &NewFeed, now: &Now) -> Resul
     let url = clean_url(&new.url)?;
     let name = clean_name(new.name.as_deref().unwrap_or_default())?;
     let email = clean_email(new.email.as_deref().unwrap_or_default())?;
-    let space_id = new.space_id.as_deref().unwrap_or(INBOX_SPACE_ID);
+    let space_id = new.space_id.as_deref().unwrap_or(HOME_SPACE_ID);
     spaces::require_live(writer.tx(), space_id)?;
 
     let id = new_id();
@@ -444,7 +444,7 @@ pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<()>
     writer.set(TABLE, id, &trash::deleted(now, &new_id()))
 }
 
-/// Undoes [`delete`]. A feed whose space has since been deleted returns to the Inbox.
+/// Undoes [`delete`]. A feed whose space has since been deleted returns to Home.
 pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     let space_id: String = writer
         .tx()
@@ -460,8 +460,8 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     let space_id = if spaces::is_live(writer.tx(), &space_id)? {
         space_id
     } else {
-        writer.set(TABLE, id, &[("space_id", json!(INBOX_SPACE_ID))])?;
-        INBOX_SPACE_ID.to_string()
+        writer.set(TABLE, id, &[("space_id", json!(HOME_SPACE_ID))])?;
+        HOME_SPACE_ID.to_string()
     };
     tags::fit(writer, id, &space_id)
 }

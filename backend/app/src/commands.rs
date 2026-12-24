@@ -223,7 +223,7 @@ pub(crate) fn report_frontend_error(message: String) {
 
 // ------------------------------------------------------------------ spaces
 
-/// Live spaces, the Inbox first, with their tags and their open-task and
+/// Live spaces, Home first, with their tags and their open-task and
 /// event counts.
 #[tauri::command(async)]
 pub(crate) fn list_spaces(state: State<'_, AppState>) -> CommandResult<Vec<Space>> {

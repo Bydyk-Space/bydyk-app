@@ -101,7 +101,7 @@
       cfpZone = event.cfp?.zone ?? "";
     } else {
       title = "";
-      spaceId = state.spaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
+      spaceId = state.spaceId ?? app.spaces.find((space) => space.isHome)?.id ?? "";
       tags = startingTags(spaceId);
       eventType = "other";
       startDate = state.date ?? localToday();

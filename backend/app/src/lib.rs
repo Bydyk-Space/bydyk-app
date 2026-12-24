@@ -21,7 +21,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
-use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
 use crate::commands::AppState;
 
@@ -101,6 +101,7 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::install_update,
             commands::set_check_updates,
         ])
+        .events(collect_events![updates::ShowUpdates])
         // Commands resolve to `{ status: "ok", data } | { status: "error", error }`
         // so the error type reaches TypeScript too.
         .error_handling(ErrorHandlingMode::Result)
@@ -206,6 +207,10 @@ pub fn run() {
             if let Err(e) = tray(app.handle()) {
                 log::warn!("no tray icon: {e}");
             }
+            #[cfg(target_os = "macos")]
+            if let Err(e) = app_menu(app.handle()) {
+                log::warn!("no Check for Updates in the app menu: {e}");
+            }
             // The window is created hidden. Started by the system at login,
             // Bydyk stays in the background if it may; otherwise it shows.
             let in_background = std::env::args().any(|arg| arg == STARTED_AT_LOGIN)
@@ -266,14 +271,16 @@ fn silhouette(icon: &Image<'_>, tone: u8) -> Image<'static> {
 
 /// The icon in the tray or menu bar: the way back to a closed window, and
 /// the way to really quit. Its menu opens on any click on macOS, as menus
-/// there do; elsewhere a left click opens the window.
+/// there do; elsewhere a left click opens the window. It goes by the app's
+/// name, which is "Bydyk Dev" under `pnpm dev` (see `tauri.dev.conf.json`).
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, TRAY_OPEN, "Open Bydyk", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit Bydyk", true, None::<&str>)?;
+    let name = &app.package_info().name;
+    let open = MenuItem::with_id(app, TRAY_OPEN, format!("Open {name}"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, TRAY_QUIT, format!("Quit {name}"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id(WINDOW)
-        .tooltip("Bydyk")
+        .tooltip(name)
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -298,6 +305,45 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon_templated(silhouette(icon, TRAY_TONE));
     }
     tray.build(app)?;
+    Ok(())
+}
+
+/// The macOS app menu: the system's usual one, with "Check for Updates…" just
+/// under "About Bydyk". It opens Settings on its updates and checks at once.
+/// Development builds never update themselves, so they keep the usual menu.
+#[cfg(target_os = "macos")]
+fn app_menu(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::MenuItemKind;
+    use tauri_specta::Event as _;
+
+    const CHECK_FOR_UPDATES: &str = "check-for-updates";
+
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    let menu = Menu::default(app)?;
+    let Some(MenuItemKind::Submenu(app_submenu)) = menu.items()?.into_iter().next() else {
+        log::warn!("the default menu has no app menu to add Check for Updates to");
+        return Ok(());
+    };
+    let check = MenuItem::with_id(
+        app,
+        CHECK_FOR_UPDATES,
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
+    // Position 0 is "About Bydyk".
+    app_submenu.insert(&check, 1)?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if event.id().as_ref() == CHECK_FOR_UPDATES {
+            show_window(app);
+            if let Err(e) = updates::ShowUpdates.emit(app) {
+                log::warn!("could not ask the window to check for updates: {e}");
+            }
+        }
+    });
     Ok(())
 }
 

@@ -69,8 +69,8 @@
     editingFeed = true;
   }
 
-  // The Inbox always comes first; the others can be reordered among themselves.
-  let movable = $derived(app.spaces.filter((candidate) => !candidate.isInbox));
+  // Home always comes first; the others can be reordered among themselves.
+  let movable = $derived(app.spaces.filter((candidate) => !candidate.isHome));
   let place = $derived(movable.findIndex((candidate) => candidate.id === space?.id));
   let confirmingDelete = $state(false);
 
@@ -270,7 +270,7 @@
 {/snippet}
 
 {#snippet placeField()}
-  {#if space && !space.isInbox}
+  {#if space && !space.isHome}
     <div class="field">
       <span class="field-label">Place in the menu</span>
       <div class="flex gap-2">
@@ -334,7 +334,7 @@
       {/if}
 
       <Dialog.Footer>
-        {#if space && !space.isInbox}
+        {#if space && !space.isHome}
           <Button
             class="text-destructive hover:text-destructive sm:mr-auto"
             variant="ghost"

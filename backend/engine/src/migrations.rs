@@ -42,11 +42,18 @@ pub struct Migration {
 /// during development were folded into it before anything shipped. Each
 /// change after it is a new migration, with a test that a database holding
 /// data from the version before is carried over.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "baseline",
-    sql: include_str!("../migrations/0001_baseline.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "baseline",
+        sql: include_str!("../migrations/0001_baseline.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "home",
+        sql: include_str!("../migrations/0002_home.sql"),
+    },
+];
 
 const BACKUPS_TO_KEEP: usize = 5;
 const BACKUP_PREFIX: &str = "bydyk-schema";
@@ -279,20 +286,20 @@ mod tests {
         assert_eq!(report.to as usize, MIGRATIONS.len());
     }
 
-    /// The Inbox and its first tag exist from the start, with the ids every
+    /// Home and its first tag exist from the start, with the ids every
     /// device shares.
     #[test]
-    fn a_new_database_starts_with_the_inbox_and_its_tag() {
+    fn a_new_database_starts_with_home_and_its_tag() {
         let fixture = Fixture::new();
         let mut conn = fixture.open();
         fixture.migrate(&mut conn, MIGRATIONS).expect("migrate");
-        let inbox = crate::ids::INBOX_SPACE_ID;
+        let home = crate::ids::HOME_SPACE_ID;
         let space: (String, String) = conn
             .query_row("SELECT id, name FROM spaces", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })
             .expect("one space");
-        assert_eq!(space, (inbox.to_string(), "Inbox".to_string()));
+        assert_eq!(space, (home.to_string(), "Home".to_string()));
         let tag: (String, String, String) = conn
             .query_row("SELECT id, space_id, name FROM tags", [], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -300,7 +307,73 @@ mod tests {
             .expect("one tag");
         assert_eq!(
             tag,
-            (inbox.to_string(), inbox.to_string(), "Inbox".to_string())
+            (home.to_string(), home.to_string(), "Home".to_string())
         );
+    }
+
+    fn name_of(conn: &Connection, table: &str) -> String {
+        conn.query_row(
+            &format!("SELECT name FROM {table} WHERE id = ?1"),
+            [crate::ids::HOME_SPACE_ID],
+            |row| row.get(0),
+        )
+        .expect("name")
+    }
+
+    /// The names the change log holds for a cell, oldest first.
+    fn logged(conn: &Connection, table: &str) -> Vec<String> {
+        let mut statement = conn
+            .prepare(
+                "SELECT value FROM changes
+                 WHERE table_name = ?1 AND row_id = ?2 AND column_name = 'name'
+                 ORDER BY hlc",
+            )
+            .expect("prepare");
+        statement
+            .query_map([table, crate::ids::HOME_SPACE_ID], |row| row.get(0))
+            .expect("query")
+            .collect::<rusqlite::Result<_>>()
+            .expect("values")
+    }
+
+    /// A 0.1.0 database whose default space and tag kept the seeded name
+    /// comes out with them called Home.
+    #[test]
+    fn the_seeded_inbox_becomes_home() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, &MIGRATIONS[..1]).expect("to v1");
+        assert_eq!(name_of(&conn, "spaces"), "Inbox");
+
+        fixture.migrate(&mut conn, MIGRATIONS).expect("to latest");
+        assert_eq!(name_of(&conn, "spaces"), "Home");
+        assert_eq!(name_of(&conn, "tags"), "Home");
+    }
+
+    /// A name the user chose is kept. One the user set to "Inbox" by an
+    /// edit is renamed, and the edit that won says Home too; older edits
+    /// stay as they were.
+    #[test]
+    fn a_chosen_name_is_kept_and_the_change_log_follows_the_rename() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, &MIGRATIONS[..1]).expect("to v1");
+        conn.execute_batch(
+            r#"
+            INSERT INTO changes (hlc, table_name, row_id, column_name, value) VALUES
+                ('1', 'spaces', '00000000-0000-7000-8000-000000000001', 'name', '"Inbox"'),
+                ('2', 'spaces', '00000000-0000-7000-8000-000000000001', 'name', '"In tray"'),
+                ('3', 'tags', '00000000-0000-7000-8000-000000000001', 'name', '"Old"'),
+                ('4', 'tags', '00000000-0000-7000-8000-000000000001', 'name', '"Inbox"');
+            UPDATE spaces SET name = 'In tray';
+            "#,
+        )
+        .expect("edits");
+
+        fixture.migrate(&mut conn, MIGRATIONS).expect("to latest");
+        assert_eq!(name_of(&conn, "spaces"), "In tray");
+        assert_eq!(logged(&conn, "spaces"), [r#""Inbox""#, r#""In tray""#]);
+        assert_eq!(name_of(&conn, "tags"), "Home");
+        assert_eq!(logged(&conn, "tags"), [r#""Old""#, r#""Home""#]);
     }
 }

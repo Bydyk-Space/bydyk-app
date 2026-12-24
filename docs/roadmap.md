@@ -19,7 +19,7 @@ Backlog after the first release, unordered: recurring tasks, subtasks, tags, pri
 
 **Status, 14 December 2026:** built, and verified on macOS. Windows and Linux are covered by the CI workflow, which has not run yet because the repository has no remote.
 
-**Done when:** on macOS, Windows and Linux, a fresh install creates an encrypted database, shows a recovery code, reopens without any prompt, and displays the seeded Inbox space fetched through a typed command. Removing the keychain entry and entering the recovery code restores access. CI is green on all three systems.
+**Done when:** on macOS, Windows and Linux, a fresh install creates an encrypted database, shows a recovery code, reopens without any prompt, and displays the seeded default space fetched through a typed command. Removing the keychain entry and entering the recovery code restores access. CI is green on all three systems.
 
 ### Technical decisions
 
@@ -50,7 +50,7 @@ Confirmed 14 December 2026.
 6. **Recovery code.** Show the code at first launch and require acknowledgement. A restore screen accepts the code and puts the key back in the keychain.
 7. **Migrations.** Versioned, forward-only, applied at startup, with a copy of the database taken before each upgrade.
 8. **Sync-ready conventions.** ID generation, timestamps, soft delete, device ID and the change log, written as core helpers that every later table uses. Tested here so step 2 inherits them.
-9. **Command bridge.** Typed commands and a shared error type. One end-to-end example: list spaces, returning the seeded Inbox.
+9. **Command bridge.** Typed commands and a shared error type. One end-to-end example: list spaces, returning the seeded default space.
 10. **App shell.** Responsive skeleton (space sidebar, main list area), light and dark theme, settings storage.
 11. **Tests and CI.** Core tests against temporary encrypted databases. CI on macOS, Windows and Linux: format, lint, tests, type check, build.
 12. **Logging.** Local log file with rotation. No telemetry.
@@ -61,7 +61,7 @@ Confirmed 14 December 2026.
 
 **Done when:** you can run your day's tasks out of Bydyk.
 
-- Spaces: create, rename, reorder, delete; the built-in Inbox. Each can be switched on or off in the upcoming list.
+- Spaces: create, rename, reorder, delete; the built-in default space (Home). Each can be switched on or off in the upcoming list.
 - Tasks: create, edit, complete, delete, with due date, time and zone, start date, plain-text notes.
 - Manual ordering within a space, stored as numbered positions.
 - Unified list: overdue, today and the next seven days; space toggles; drag to reschedule.

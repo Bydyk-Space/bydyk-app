@@ -314,7 +314,7 @@ mod tests {
         let edit = TaskEdit {
             title: "Second secret title".into(),
             notes: "Secret notes".into(),
-            tags: vec![crate::ids::INBOX_SPACE_ID.into()],
+            tags: vec![crate::ids::HOME_SPACE_ID.into()],
             due: None,
             start_date: None,
             work: None,

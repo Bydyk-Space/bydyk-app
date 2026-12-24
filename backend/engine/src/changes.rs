@@ -440,7 +440,7 @@ mod tests {
         }
         let now = crate::dates::Now::system();
         crate::spaces::list(&db.conn).expect("spaces");
-        crate::tasks::in_space(&db.conn, crate::ids::INBOX_SPACE_ID, true, &now).expect("tasks");
+        crate::tasks::in_space(&db.conn, crate::ids::HOME_SPACE_ID, true, &now).expect("tasks");
         crate::events::list(&db.conn, &now).expect("events");
         crate::feeds::list(&db.conn, &now).expect("feeds");
         crate::trash::list(&db.conn, &now).expect("trash");

@@ -5,7 +5,7 @@
 
 use engine::agenda::Entry;
 use engine::dates::{Due, Now};
-use engine::ids::INBOX_SPACE_ID;
+use engine::ids::HOME_SPACE_ID;
 use engine::keystore::MemoryKeyStore;
 use engine::spaces::Removed;
 use engine::tasks::{NewTask, Repeat, Task, TaskEdit};
@@ -197,7 +197,7 @@ fn a_day_lists_timed_tasks_first_then_untimed_by_space_in_manual_order() {
 
     add(&mut vault, "home 1", Some(&home), due(today));
     add(&mut vault, "work 1", Some(&work), due(today));
-    add(&mut vault, "inbox 1", None, due(today));
+    add(&mut vault, "home 1", None, due(today));
     let work_2 = add(&mut vault, "work 2", Some(&work), due(today));
     add(
         &mut vault,
@@ -222,7 +222,7 @@ fn a_day_lists_timed_tasks_first_then_untimed_by_space_in_manual_order() {
         [
             "work 11:30",
             "home 15:00",
-            "inbox 1",
+            "home 1",
             "work 2",
             "work 1",
             "home 1"
@@ -366,22 +366,22 @@ fn an_open_task_sits_on_today_from_its_start_date_until_it_is_done() {
 fn switching_a_space_off_removes_its_tasks_from_the_calendar() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
-    add(&mut vault, "inbox task", None, due("2026-12-14"));
+    add(&mut vault, "home task", None, due("2026-12-14"));
     add(&mut vault, "work task", Some(&work), due("2026-12-14"));
 
     vault.set_space_visible(&work, false).expect("hide");
-    assert_eq!(day(&vault, "2026-12-14"), ["inbox task"]);
+    assert_eq!(day(&vault, "2026-12-14"), ["home task"]);
     let spaces = vault.spaces().expect("spaces");
     assert_eq!(
         spaces
             .iter()
             .map(|s| (s.name.as_str(), s.visible))
             .collect::<Vec<_>>(),
-        [("Inbox", true), ("Work", false)]
+        [("Home", true), ("Work", false)]
     );
 
     vault.set_space_visible(&work, true).expect("show");
-    assert_eq!(day(&vault, "2026-12-14"), ["inbox task", "work task"]);
+    assert_eq!(day(&vault, "2026-12-14"), ["home task", "work task"]);
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn invalid_input_is_refused_and_changes_nothing() {
     ));
 
     assert_eq!(
-        titles(&vault.space_tasks(INBOX_SPACE_ID, true).expect("tasks")),
+        titles(&vault.space_tasks(HOME_SPACE_ID, true).expect("tasks")),
         ["real"]
     );
 }
@@ -528,7 +528,7 @@ fn tasks_can_be_reordered_within_their_space() {
     let c = add(&mut vault, "c", None, None);
     let order = |vault: &Vault| -> Vec<String> {
         vault
-            .space_tasks(INBOX_SPACE_ID, false)
+            .space_tasks(HOME_SPACE_ID, false)
             .expect("tasks")
             .into_iter()
             .map(|task| task.title)
@@ -579,15 +579,15 @@ fn completing_hides_a_task_and_can_be_undone() {
     vault
         .set_task_completed(&task.id, true, None)
         .expect("complete");
-    assert_eq!(vault.space_tasks(INBOX_SPACE_ID, false).expect("tasks"), []);
-    let all = vault.space_tasks(INBOX_SPACE_ID, true).expect("tasks");
+    assert_eq!(vault.space_tasks(HOME_SPACE_ID, false).expect("tasks"), []);
+    let all = vault.space_tasks(HOME_SPACE_ID, true).expect("tasks");
     assert!(all.first().expect("a task").completed);
     assert_eq!(
         vault
             .spaces()
             .expect("spaces")
             .first()
-            .expect("inbox")
+            .expect("home")
             .open_tasks,
         0
     );
@@ -601,7 +601,7 @@ fn completing_hides_a_task_and_can_be_undone() {
             .spaces()
             .expect("spaces")
             .first()
-            .expect("inbox")
+            .expect("home")
             .open_tasks,
         1
     );
@@ -656,7 +656,7 @@ fn deleting_a_space_takes_its_tasks_and_restoring_brings_back_exactly_those() {
             .iter()
             .map(|s| s.name.as_str())
             .collect::<Vec<_>>(),
-        ["Inbox"]
+        ["Home"]
     );
     assert_eq!(day(&vault, "2026-12-14"), [] as [&str; 0]);
 
@@ -693,7 +693,7 @@ fn deleting_a_space_takes_its_tasks_and_restoring_brings_back_exactly_those() {
 }
 
 #[test]
-fn restoring_a_task_whose_space_is_gone_puts_it_in_the_inbox() {
+fn restoring_a_task_whose_space_is_gone_puts_it_in_home() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
     let task = add(&mut vault, "orphan", Some(&work), None);
@@ -701,7 +701,7 @@ fn restoring_a_task_whose_space_is_gone_puts_it_in_the_inbox() {
     vault.delete_space(&work).expect("delete space");
 
     vault.restore_task(&task.id).expect("restore");
-    assert_eq!(vault.task(&task.id).expect("task").space_id, INBOX_SPACE_ID);
+    assert_eq!(vault.task(&task.id).expect("task").space_id, HOME_SPACE_ID);
 }
 
 #[test]
@@ -709,8 +709,8 @@ fn a_space_has_an_icon_that_can_be_chosen() {
     use engine::spaces::Icon;
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
-    let home = vault
-        .create_space_with_icon("Home", Some(Icon::House))
+    let family = vault
+        .create_space_with_icon("Family", Some(Icon::Heart))
         .expect("space");
     let icons = |vault: &Vault| -> Vec<Icon> {
         vault
@@ -720,15 +720,15 @@ fn a_space_has_an_icon_that_can_be_chosen() {
             .map(|space| space.icon)
             .collect()
     };
-    // Until one is chosen: the inbox for the Inbox, a folder for the others.
-    assert_eq!(icons(&vault), [Icon::Inbox, Icon::Folder, Icon::House]);
+    // Until one is chosen: the house for Home, a folder for the others.
+    assert_eq!(icons(&vault), [Icon::House, Icon::Folder, Icon::Heart]);
 
     vault.set_space_icon(&work, Icon::Briefcase).expect("icon");
     vault
-        .set_space_icon(INBOX_SPACE_ID, Icon::Star)
+        .set_space_icon(HOME_SPACE_ID, Icon::Star)
         .expect("icon");
-    assert_eq!(icons(&vault), [Icon::Star, Icon::Briefcase, Icon::House]);
-    assert_eq!(vault.spaces().expect("spaces")[2].id, home);
+    assert_eq!(icons(&vault), [Icon::Star, Icon::Briefcase, Icon::Heart]);
+    assert_eq!(vault.spaces().expect("spaces")[2].id, family);
     assert!(matches!(
         vault.set_space_icon("0193b2c4-d5e6-7000-8000-00000000dead", Icon::Flag),
         Err(Error::NotFound("space"))
@@ -736,10 +736,10 @@ fn a_space_has_an_icon_that_can_be_chosen() {
 }
 
 #[test]
-fn spaces_are_named_ordered_and_the_inbox_is_protected() {
+fn spaces_are_named_ordered_and_home_is_protected() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("  Work ").expect("space");
-    let home = vault.create_space("Home").expect("space");
+    let family = vault.create_space("Family").expect("space");
     let talks = vault.create_space("Speaking").expect("space");
     let names = |vault: &Vault| -> Vec<String> {
         vault
@@ -749,23 +749,23 @@ fn spaces_are_named_ordered_and_the_inbox_is_protected() {
             .map(|s| s.name)
             .collect()
     };
-    assert_eq!(names(&vault), ["Inbox", "Work", "Home", "Speaking"]);
+    assert_eq!(names(&vault), ["Home", "Work", "Family", "Speaking"]);
 
     vault.move_space(&talks, Some(&work)).expect("move");
-    assert_eq!(names(&vault), ["Inbox", "Speaking", "Work", "Home"]);
+    assert_eq!(names(&vault), ["Home", "Speaking", "Work", "Family"]);
     vault.move_space(&talks, None).expect("to the end");
-    assert_eq!(names(&vault), ["Inbox", "Work", "Home", "Speaking"]);
+    assert_eq!(names(&vault), ["Home", "Work", "Family", "Speaking"]);
 
-    vault.rename_space(&home, "Personal").expect("rename");
+    vault.rename_space(&family, "Personal").expect("rename");
     vault
-        .rename_space(INBOX_SPACE_ID, "In tray")
-        .expect("the Inbox can be renamed");
+        .rename_space(HOME_SPACE_ID, "In tray")
+        .expect("Home can be renamed");
     assert_eq!(names(&vault), ["In tray", "Work", "Personal", "Speaking"]);
 
     assert!(vault.create_space("   ").is_err());
-    assert!(vault.rename_space(&home, "").is_err());
-    assert!(vault.delete_space(INBOX_SPACE_ID).is_err());
-    assert!(vault.move_space(INBOX_SPACE_ID, None).is_err());
+    assert!(vault.rename_space(&family, "").is_err());
+    assert!(vault.delete_space(HOME_SPACE_ID).is_err());
+    assert!(vault.move_space(HOME_SPACE_ID, None).is_err());
     assert!(matches!(
         vault.rename_space("no-such-space", "x"),
         Err(Error::NotFound("space"))
@@ -1052,11 +1052,11 @@ fn repeating_needs_a_day_to_work_on_and_stopping_it_leaves_an_ordinary_task() {
         .set_task_completed(&task.id, true, None)
         .expect("complete");
     assert_eq!(
-        titles(&vault.space_tasks(INBOX_SPACE_ID, false).expect("list")),
+        titles(&vault.space_tasks(HOME_SPACE_ID, false).expect("list")),
         [] as [&str; 0]
     );
     assert_eq!(
-        titles(&vault.space_tasks(INBOX_SPACE_ID, true).expect("list")),
+        titles(&vault.space_tasks(HOME_SPACE_ID, true).expect("list")),
         ["stretch"]
     );
 

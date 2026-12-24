@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::changes::Writer;
 use crate::dates::Now;
 use crate::error::{Error, Result};
-use crate::ids::{INBOX_SPACE_ID, new_id};
+use crate::ids::{HOME_SPACE_ID, new_id};
 use crate::order::{self, Placed};
 use crate::tags::{self, Tag};
 use crate::{events, settings, trash};
@@ -134,13 +134,13 @@ pub struct Space {
     pub id: String,
     pub name: String,
     /// Shown beside its name, and as its switch in the calendar's filter.
-    /// A space that never chose one has the inbox (the Inbox) or a folder.
+    /// A space that never chose one has the house (Home) or a folder.
     pub icon: Icon,
     /// Its tags in manual order. The first is what a new task or event
     /// gets when none is picked.
     pub tags: Vec<Tag>,
     /// The built-in space that receives tasks created without one. It cannot be deleted.
-    pub is_inbox: bool,
+    pub is_home: bool,
     /// Whether the space is switched on in the calendar.
     pub visible: bool,
     /// Tasks in the space that are neither completed nor deleted.
@@ -161,7 +161,7 @@ pub struct Removed {
     pub feeds: u32,
 }
 
-/// Live spaces: the Inbox first, then in manual order.
+/// Live spaces: Home first, then in manual order.
 pub fn list(conn: &Connection) -> Result<Vec<Space>> {
     let hidden = settings::hidden_spaces(conn)?;
     let mut tags = tags::list(conn)?;
@@ -179,21 +179,21 @@ pub fn list(conn: &Connection) -> Result<Vec<Space>> {
           ORDER BY s.id = ?1 DESC, s.position, s.created_at, s.id",
     )?;
     let mut spaces = statement
-        .query_map([INBOX_SPACE_ID], |row| {
+        .query_map([HOME_SPACE_ID], |row| {
             let id: String = row.get(0)?;
             let open_tasks: i64 = row.get(2)?;
             let events: i64 = row.get(3)?;
             let feeds: i64 = row.get(4)?;
             let icon: String = row.get(5)?;
-            let is_inbox = id == INBOX_SPACE_ID;
+            let is_home = id == HOME_SPACE_ID;
             Ok(Space {
-                icon: Icon::parse(&icon).unwrap_or(if is_inbox {
-                    Icon::Inbox
+                icon: Icon::parse(&icon).unwrap_or(if is_home {
+                    Icon::House
                 } else {
                     Icon::Folder
                 }),
                 tags: Vec::new(),
-                is_inbox,
+                is_home,
                 visible: !hidden.contains(&id),
                 open_tasks: u32::try_from(open_tasks).unwrap_or(u32::MAX),
                 events: u32::try_from(events).unwrap_or(u32::MAX),
@@ -249,11 +249,11 @@ pub(crate) fn set_icon(writer: &mut Writer<'_>, id: &str, icon: Icon) -> Result<
     writer.set(TABLE, id, &[("icon", json!(icon.as_str()))])
 }
 
-/// Moves a space to sit just before `before`, or to the end. The Inbox stays first.
+/// Moves a space to sit just before `before`, or to the end. Home stays first.
 pub(crate) fn move_before(writer: &mut Writer<'_>, id: &str, before: Option<&str>) -> Result<()> {
     require_live(writer.tx(), id)?;
-    if id == INBOX_SPACE_ID {
-        return Err(Error::Invalid("the Inbox always comes first".into()));
+    if id == HOME_SPACE_ID {
+        return Err(Error::Invalid("Home always comes first".into()));
     }
     let rows = movable(writer.tx())?;
     order::move_before(writer, TABLE, rows, id, before)
@@ -264,8 +264,8 @@ pub(crate) fn move_before(writer: &mut Writer<'_>, id: &str, before: Option<&str
 /// went with it.
 pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<Removed> {
     require_live(writer.tx(), id)?;
-    if id == INBOX_SPACE_ID {
-        return Err(Error::Invalid("the Inbox can't be deleted".into()));
+    if id == HOME_SPACE_ID {
+        return Err(Error::Invalid("Home can't be deleted".into()));
     }
     let deleted = trash::deleted(now, &new_id());
 
@@ -360,7 +360,7 @@ pub(crate) fn is_live(conn: &Connection, id: &str) -> Result<bool> {
         .is_some())
 }
 
-/// Live spaces other than the Inbox, in order, with their current positions.
+/// Live spaces other than Home, in order, with their current positions.
 fn movable(conn: &Connection) -> Result<Vec<Placed>> {
     let mut statement = conn.prepare(
         "SELECT id, position FROM spaces
@@ -368,7 +368,7 @@ fn movable(conn: &Connection) -> Result<Vec<Placed>> {
           ORDER BY position, created_at, id",
     )?;
     let rows = statement
-        .query_map([INBOX_SPACE_ID], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([HOME_SPACE_ID], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }

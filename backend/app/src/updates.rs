@@ -40,6 +40,11 @@ struct Found {
     error: Option<String>,
 }
 
+/// Tells the window to open Settings on its updates and look for a newer
+/// version: what "Check for Updates…" in the macOS app menu does.
+#[derive(Debug, Clone, Serialize, specta::Type, tauri_specta::Event)]
+pub(crate) struct ShowUpdates;
+
 /// Where Bydyk stands, for the window.
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

@@ -19,7 +19,7 @@ use serde_json::{Value as Json, json};
 use crate::changes::Writer;
 use crate::dates::{self, Due, Now};
 use crate::error::{Error, Result};
-use crate::ids::{INBOX_SPACE_ID, new_id};
+use crate::ids::{HOME_SPACE_ID, new_id};
 use crate::{reminders, spaces, tags, tasks, text, trash};
 
 const TABLE: &str = "events";
@@ -179,7 +179,7 @@ pub struct Event {
 #[serde(rename_all = "camelCase")]
 pub struct NewEvent {
     pub title: String,
-    /// Defaults to the Inbox.
+    /// Defaults to Home.
     pub space_id: Option<String>,
     /// Tags of that space. Left empty, the event gets the space's first tag.
     pub tags: Vec<String>,
@@ -558,7 +558,7 @@ pub(crate) fn is_live(conn: &Connection, id: &str) -> Result<bool> {
 /// Adds an event. Returns its id.
 pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Result<String> {
     let title = clean_title(&new.title)?;
-    let space_id = new.space_id.as_deref().unwrap_or(INBOX_SPACE_ID);
+    let space_id = new.space_id.as_deref().unwrap_or(HOME_SPACE_ID);
     spaces::require_live(writer.tx(), space_id)?;
     new.when.validate()?;
     let location = new.location.as_deref().unwrap_or_default().trim();
@@ -707,7 +707,7 @@ pub(crate) fn delete_with_tasks(
 }
 
 /// Undoes [`delete`]: brings back the event and the tasks that were deleted
-/// with it. An event whose space has since been deleted returns to the Inbox.
+/// with it. An event whose space has since been deleted returns to Home.
 pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     let (space_id, deletion_id): (String, Option<String>) = writer
         .tx()
@@ -724,8 +724,8 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     let space_id = if spaces::is_live(writer.tx(), &space_id)? {
         space_id
     } else {
-        writer.set(TABLE, id, &[("space_id", json!(INBOX_SPACE_ID))])?;
-        INBOX_SPACE_ID.to_string()
+        writer.set(TABLE, id, &[("space_id", json!(HOME_SPACE_ID))])?;
+        HOME_SPACE_ID.to_string()
     };
     tags::fit(writer, id, &space_id)?;
     if let Some(deletion_id) = deletion_id {

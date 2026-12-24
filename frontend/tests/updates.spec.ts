@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import type { UpdateStatus } from "../src/lib/bindings.ts";
-import { mockBackend, problemsOf, UPDATE_FAILS } from "./backend.ts";
+import { emitFromBackend, mockBackend, problemsOf, UPDATE_FAILS } from "./backend.ts";
 
 const TODAY = "2026-12-15";
 
@@ -53,6 +53,20 @@ test("Settings tells the version, finds none newer and lets automatic checks be 
   await expect(automatic).toBeChecked();
   await automatic.click();
   await expect(automatic).not.toBeChecked();
+  expect(problems).toEqual([]);
+});
+
+test("Check for Updates in the app menu opens Settings and looks for a new version", async ({
+  page,
+}) => {
+  const problems = problemsOf(page);
+  await open(page, { ...upToDate, checked: false });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await emitFromBackend(page, "show-updates");
+  const settings = page.getByRole("dialog");
+  // "Up to date" is only said once a check has been made.
+  await expect(settings).toContainText("This is Bydyk 0.1.0. It is up to date.");
   expect(problems).toEqual([]);
 });
 

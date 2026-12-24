@@ -6,7 +6,7 @@
 use engine::agenda::Entry;
 use engine::dates::Now;
 use engine::feeds::{Feed, FeedEdit, NewFeed, Response, Which};
-use engine::ids::INBOX_SPACE_ID;
+use engine::ids::HOME_SPACE_ID;
 use engine::keystore::MemoryKeyStore;
 use engine::spaces::Removed;
 use engine::{Error, Vault};
@@ -148,7 +148,7 @@ fn a_new_feed_is_listed_by_its_server_and_waits_to_be_fetched() {
 
     assert_eq!(feed.name, "calendar.example.com", "no name yet: the server");
     assert_eq!(feed.host, "calendar.example.com");
-    assert_eq!(feed.space_id, INBOX_SPACE_ID);
+    assert_eq!(feed.space_id, HOME_SPACE_ID);
     assert_eq!((feed.events, feed.minutes_since_update), (0, None));
     assert_eq!(feed.error, None);
 
@@ -641,7 +641,7 @@ fn deleting_a_space_takes_its_feeds_and_restoring_brings_them_back() {
 }
 
 #[test]
-fn a_feed_restored_after_its_space_was_deleted_returns_to_the_inbox() {
+fn a_feed_restored_after_its_space_was_deleted_returns_to_home() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
     let feed = subscribe(&mut vault, Some("Team"), Some(&work));
@@ -649,7 +649,7 @@ fn a_feed_restored_after_its_space_was_deleted_returns_to_the_inbox() {
     vault.delete_space(&work).expect("delete space");
 
     vault.restore_feed(&feed.id).expect("restore");
-    assert_eq!(only_feed(&vault).space_id, INBOX_SPACE_ID);
+    assert_eq!(only_feed(&vault).space_id, HOME_SPACE_ID);
 }
 
 #[test]

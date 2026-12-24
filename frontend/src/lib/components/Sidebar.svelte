@@ -3,7 +3,7 @@
   import { page } from "$app/state";
   import { moveSpace, setSpaceVisible } from "#lib/actions.ts";
   import { app } from "#lib/app.svelte.ts";
-  import type { Space } from "#lib/bindings.ts";
+  import { events, type Space } from "#lib/bindings.ts";
   import { drag } from "#lib/drag.svelte.ts";
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -20,9 +20,21 @@
   let addingSpace = $state(false);
   let showingSettings = $state(false);
 
-  // Spaces are put in order by dragging them. The Inbox stays first and does
+  // "Check for Updates…" in the macOS app menu opens Settings, whose first
+  // tab shows the updates, and looks for a new version at once.
+  $effect(() => {
+    const listening = events.showUpdates.listen(() => {
+      showingSettings = true;
+      app.checkForUpdate().catch((error) => app.fail(error));
+    });
+    return () => {
+      listening.then((stop) => stop()).catch((error) => app.fail(error));
+    };
+  });
+
+  // Spaces are put in order by dragging them. Home stays first and does
   // not move; the space settings have buttons for the same thing by keyboard.
-  let movable = $derived(app.spaces.filter((space) => !space.isInbox));
+  let movable = $derived(app.spaces.filter((space) => !space.isHome));
 
   /** The space a dragged one would land just above, or "end" for after the last. */
   let landing = $state<string | null>(null);
@@ -44,7 +56,7 @@
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
     const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const above = !space.isInbox && event.clientY < row.top + row.height / 2;
+    const above = !space.isHome && event.clientY < row.top + row.height / 2;
     const place = movable.findIndex((candidate) => candidate.id === space.id);
     const target = above ? space : movable[place + 1];
     landing = moves(target?.id ?? "end") ? (target?.id ?? "end") : null;
@@ -125,7 +137,7 @@
           "group/space relative flex items-center gap-1 pl-1.5",
           drag.spaceId === space.id && "opacity-50",
         ]}
-        draggable={!space.isInbox}
+        draggable={!space.isHome}
         ondragstart={(event) => dragStart(event, space)}
         ondragend={dragEnd}
         ondragover={(event) => dragOver(event, space)}

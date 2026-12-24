@@ -37,10 +37,10 @@ Upgrading Bydyk never asks the user for anything (decided 16 December 2026). In 
 
 - A space is a top-level area such as Work, Personal or Speaking.
 - The hierarchy is one level: Space > Task. Spaces do not nest and there are no projects inside spaces.
-- A built-in default space (Inbox) receives tasks created without choosing a space.
+- A built-in default space, Home, receives tasks created without choosing a space. It was called Inbox until 24 December 2026; on upgrade it and its first tag were renamed where they still had that name.
 - Events and external calendar feeds also belong to a space.
-- Each space has an icon, picked from a fixed set of thirty when the space is added or in its settings (decided 18 December 2026). A space that never chose one shows an inbox (the Inbox) or a folder. The icon is stored on the space as a name and synced; what each name looks like is the app's choice. It is shown beside the space's name, and in the sidebar it is also the space's switch in the calendar's filter, with two states: drawn in full while the space is shown, faint while it is switched off.
-- A task, event or feed stays in the space it was added to: the space is chosen when it is added and is not changed afterwards (decided 18 December 2026). The one exception is the Trash rule below: what is restored after its space was deleted returns to the Inbox.
+- Each space has an icon, picked from a fixed set of thirty when the space is added or in its settings (decided 18 December 2026). A space that never chose one shows a house (Home) or a folder. The icon is stored on the space as a name and synced; what each name looks like is the app's choice. It is shown beside the space's name, and in the sidebar it is also the space's switch in the calendar's filter, with two states: drawn in full while the space is shown, faint while it is switched off.
+- A task, event or feed stays in the space it was added to: the space is chosen when it is added and is not changed afterwards (decided 18 December 2026). The one exception is the Trash rule below: what is restored after its space was deleted returns to Home.
 
 ### Tags
 
@@ -50,9 +50,9 @@ Decided 18 December 2026. Spaces no longer have a color of their own; tags do.
 - Every task and event carries at least one tag of its space and can carry several. A feed carries tags the same way, and its events are shown with them.
 - A new space starts with one tag named after it. A new tag takes the first color no tag has yet, unless one is picked. Something added without choosing a tag gets the first tag of its space.
 - In the calendar and the lists an item is marked by a dot in the colors of its tags: one color for one tag, split in equal parts for several. On events and feed events the dot is filled; on tasks it is hollow while the task is open and filled once it is done, and it also ticks the task off in the week view. A space itself is marked by its icon, not by a color. Feed events do not show their calendar's name in the calendar; it is in the event's details.
-- A tag cannot be deleted while it is the only tag of its space, or the only tag of any task, event or feed that is not in the Trash; those are given another tag first. Deleting a tag takes it off everything that carried it and can be undone. Something that returns from the Trash with none of its tags left gets its space's first tag, and so does what returns to the Inbox.
+- A tag cannot be deleted while it is the only tag of its space, or the only tag of any task, event or feed that is not in the Trash; those are given another tag first. Deleting a tag takes it off everything that carried it and can be undone. Something that returns from the Trash with none of its tags left gets its space's first tag, and so does what returns to Home.
 - Stored as two synced tables: `tags` (space, name, color, position) and `item_tags`, one row per item and tag whose id is the two ids together, switched on and off and never removed. Two devices that each add a tag to the same item both keep theirs.
-- On upgrade each space got one tag with the space's name and the color it was shown in, and everything in it got that tag. The Inbox's first tag has the same id on every device, like the Inbox.
+- On upgrade each space got one tag with the space's name and the color it was shown in, and everything in it got that tag. Home's first tag has the same id on every device, like Home.
 - "At least one tag" is enforced by the Rust core when something is saved. Reading copes with an item that has none, which is how one can arrive half-way from another device.
 
 ### Tasks
@@ -60,7 +60,7 @@ Decided 18 December 2026. Spaces no longer have a color of their own; tags do.
 | Field              | Notes                                                                                                                                                               |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Title              | Required.                                                                                                                                                           |
-| Space              | Required; defaults to Inbox.                                                                                                                                        |
+| Space              | Required; defaults to Home.                                                                                                                                         |
 | Done state         | Open or completed, with completion time.                                                                                                                            |
 | Due                | A date, optionally with a time, optionally pinned to a time zone. A deadline entered as "23:59 in another zone" is stored in that zone and displayed in local time. |
 | Start / defer date | The task stays out of the calendar until this date.                                                                                                                 |
@@ -98,7 +98,7 @@ Not in the first release: subtasks, tags, recurring tasks, priority.
 - Every deletion can be undone: of a task, an event (with its tasks) or a space (with its tasks and events). After a delete, an "Undo" prompt shows for a few seconds, also on top of an open dialog. Deleted items also sit in a Trash view, where they can be restored for 30 days.
 - After 30 days the content is erased: the text is blanked and removed from the change log. An empty marker stays so that other devices learn the item was deleted.
 - Undoing the deletion of an event or space restores it together with the tasks that were removed with it. Tasks deleted separately beforehand stay deleted.
-- A task or event restored after its space was deleted returns to the Inbox. A task restored after its event was deleted comes back without the link.
+- A task or event restored after its space was deleted returns to Home. A task restored after its event was deleted comes back without the link.
 
 ### Conference workflow
 
@@ -147,7 +147,7 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
 - A task can also have a time to work on it: a day with an optional time and zone, separate from the deadline and from the start date (decided 18 December 2026). The task shows on that day too, in time order when it has a time, with its deadline noted on the card; when that is also the deadline day it shows once, at the time to work. Dragging it from there moves the day to work, not the deadline. An open task whose day to work has passed is carried on today. A task may have a time to work on it and no deadline.
 - A task with a day to work on it can repeat: every day, on weekdays (Monday to Friday), or every week on the weekday of its first day; decided 18 December 2026. It then shows on each of its days from that day, at the time to work if it has one; its due date, if set, is its last day and is not a deadline worked towards (nothing is carried on today, and it has no start date). It is ticked off day by day, each day on its own: a done day is a row of its own (table `task_days`, one per task and day, synced; its id is the task's id and the day, so the same day ticked on two devices is one row). Ticking today leaves an earlier skipped day skipped; it is caught up on by ticking that day itself, and unticking a day touches no other. A day that has passed without it shows the task as missed, in the overdue color; nothing of it is carried forward. In a space's list the task is done when today is. Reminders are given for each day not yet done. A repeating task cannot be dragged to another day. Events still do not repeat.
 - The task editor keeps the deadline, the time to work and the start date together in one group, "Dates".
-- Within a day: first the events that cover several days, each on the same line on every one of its days in a week so that its days line up across the columns (a day leaves a line empty where an event above has ended or not begun; the earlier and the longer event take the upper lines); then one-day events with no start time, by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by space (Inbox first, then spaces in their order), each group in manual order.
+- Within a day: first the events that cover several days, each on the same line on every one of its days in a week so that its days line up across the columns (a day leaves a line empty where an event above has ended or not begun; the earlier and the longer event take the upper lines); then one-day events with no start time, by title; then everything with a time in time order, an event before a task at the same time; then tasks without a time grouped by space (Home first, then spaces in their order), each group in manual order.
 - An event that spans several days is shown on each day it covers, as one bar across the days, marked "day 2 of 3" in the week layout. Its start time shows on its first day and its end time on its last.
 - An overdue task stays on the day it was due, marked red, and is carried on today like a task being worked on, worded "Overdue: 3 days", ahead of the others. There is no separate overdue section. Events are never overdue; one that has ended is dimmed and crossed out.
 - Every day has an add button for a new task or event on that day, shown while the day is pointed at or reached by keyboard; clicking an item opens it.
@@ -159,7 +159,7 @@ The calendar is the main view; there is no separate list of upcoming items. (Dec
 
 - Clicking a space in the menu shows that space's own calendar: the same week and month views with only its tasks, events and linked calendars, whether or not the space is switched on in the shared calendar. New tasks and events added there start in that space.
 - Under the calendar, a "No date" list holds the space's open tasks that have no due date, in their manual order; they have no day to sit on. The list is absent when there are none.
-- Renaming a space, changing its icon, reordering and deleting it, and managing its tags (adding, renaming, recoloring, ordering, deleting) and its calendars, are done in its settings dialog. Changes to tags and calendars are saved at once. Spaces can also be put in order by dragging them in the menu; the Inbox stays first.
+- Renaming a space, changing its icon, reordering and deleting it, and managing its tags (adding, renaming, recoloring, ordering, deleting) and its calendars, are done in its settings dialog. Changes to tags and calendars are saved at once. Spaces can also be put in order by dragging them in the menu; Home stays first.
 
 ## Backups
 

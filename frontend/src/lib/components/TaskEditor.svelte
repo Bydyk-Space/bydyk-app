@@ -102,7 +102,7 @@
     } else {
       title = "";
       notes = "";
-      spaceId = state.spaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
+      spaceId = state.spaceId ?? app.spaces.find((space) => space.isHome)?.id ?? "";
       tags = state.tags ?? startingTags(spaceId);
       date = state.date ?? "";
       time = "";

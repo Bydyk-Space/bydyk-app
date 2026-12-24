@@ -36,7 +36,7 @@
         url = "";
         name = feed?.name ?? "";
         spaceId =
-          feed?.spaceId ?? startSpaceId ?? app.spaces.find((space) => space.isInbox)?.id ?? "";
+          feed?.spaceId ?? startSpaceId ?? app.spaces.find((space) => space.isHome)?.id ?? "";
         tags = feed ? [...feed.tags] : startingTags(spaceId);
         email = feed?.email ?? "";
         reminder = feed?.reminder == null ? "" : String(feed.reminder);

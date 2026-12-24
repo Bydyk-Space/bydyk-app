@@ -24,7 +24,7 @@ export const space: Space = {
   name: "Work",
   icon: "briefcase",
   tags: [{ id: SPACE, spaceId: SPACE, name: "Work", color: "steel", items: 0, onlyTagOf: 0 }],
-  isInbox: true,
+  isHome: true,
   visible: true,
   openTasks: 0,
   events: 0,
@@ -150,6 +150,23 @@ export async function mockBackend(
         // A problem the app reports about itself fails the test that sees it.
         report_frontend_error: ({ message }) => console.error(`reported by the app: ${message}`),
       };
+      // Events from the backend: the page's listeners are kept here, for
+      // `emitFromBackend` to call.
+      const callbacks = new Map<number, (event: unknown) => void>();
+      const listeners = new Map<string, number[]>();
+      answers["plugin:event|listen"] = ({ event, handler }) => {
+        const name = event as string;
+        listeners.set(name, [...(listeners.get(name) ?? []), handler as number]);
+        return handler;
+      };
+      answers["plugin:event|unlisten"] = ({ event, eventId }) => {
+        const name = event as string;
+        listeners.set(
+          name,
+          (listeners.get(name) ?? []).filter((id) => id !== eventId),
+        );
+        return null;
+      };
       Object.assign(window, {
         __TAURI_INTERNALS__: {
           invoke: async (command: string, args?: Record<string, unknown>) => {
@@ -158,7 +175,20 @@ export async function mockBackend(
             console.error(`a command the test does not answer: ${command}`);
             throw { code: "internal", message: `not answered in this test: ${command}` };
           },
-          transformCallback: () => 0,
+          transformCallback: (callback: (event: unknown) => void) => {
+            const id = callbacks.size + 1;
+            callbacks.set(id, callback);
+            return id;
+          },
+        },
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+        __backend: {
+          listens: (event: string) => (listeners.get(event) ?? []).length > 0,
+          emit: (event: string) => {
+            for (const id of listeners.get(event) ?? []) {
+              callbacks.get(id)?.({ event, id, payload: null });
+            }
+          },
         },
       });
     },
@@ -172,6 +202,23 @@ export async function mockBackend(
       backups,
       updateFails: UPDATE_FAILS,
     },
+  );
+}
+
+type Backend = { listens(event: string): boolean; emit(event: string): void };
+
+/**
+ * Sends `event` to the page as the backend would, once the page listens
+ * for it. Events carry no payload here.
+ */
+export async function emitFromBackend(page: Page, event: string) {
+  await page.waitForFunction(
+    (event) => (window as unknown as { __backend: Backend }).__backend.listens(event),
+    event,
+  );
+  await page.evaluate(
+    (event) => (window as unknown as { __backend: Backend }).__backend.emit(event),
+    event,
   );
 }
 

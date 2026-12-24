@@ -81,8 +81,9 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
   ```
 
 - Homebrew sees it: `brew update && brew info --cask bydyk-space/tap/bydyk`.
-- In an installed older version, Settings › General › Updates › Check now offers the new version,
-  and Update and restart brings it up running the new version.
+- In an installed older version, Settings › General › Updates › Check now (or, on macOS, Bydyk ›
+  Check for Updates… in the menu bar) offers the new version, and Update and restart brings it up
+  running the new version.
 
 ## When something goes wrong
 

@@ -23,7 +23,7 @@ use serde_json::{Value as Json, json};
 use crate::changes::Writer;
 use crate::dates::{self, Due, LocalDue, Now};
 use crate::error::{Error, Result};
-use crate::ids::{INBOX_SPACE_ID, new_id};
+use crate::ids::{HOME_SPACE_ID, new_id};
 use crate::order::{self, Placed};
 use crate::{events, reminders, spaces, tags, text, trash};
 
@@ -144,7 +144,7 @@ pub struct Task {
 #[serde(rename_all = "camelCase")]
 pub struct NewTask {
     pub title: String,
-    /// Defaults to the Inbox.
+    /// Defaults to Home.
     pub space_id: Option<String>,
     /// Tags of that space. Left empty, the task gets the space's first tag.
     pub tags: Vec<String>,
@@ -209,7 +209,7 @@ struct Stored {
     /// When it was completed, in milliseconds since the Unix epoch.
     completed_at: Option<i64>,
     position: i64,
-    /// The Inbox sorts first, then spaces in their manual order.
+    /// Home sorts first, then spaces in their manual order.
     space_rank: i64,
     /// As stored, whether or not that event still exists.
     event_id: Option<String>,
@@ -231,7 +231,7 @@ pub(crate) struct Seen {
     done_on: BTreeSet<Date>,
     /// The day it was completed, in the user's zone.
     pub(crate) completed_on: Option<Date>,
-    /// The Inbox sorts first, then spaces in their manual order.
+    /// Home sorts first, then spaces in their manual order.
     pub(crate) space_rank: i64,
     pub(crate) position: i64,
 }
@@ -537,7 +537,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
 /// Adds a task at the end of its space. Returns its id.
 pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Result<String> {
     let title = clean_title(&new.title)?;
-    let space_id = new.space_id.as_deref().unwrap_or(INBOX_SPACE_ID);
+    let space_id = new.space_id.as_deref().unwrap_or(HOME_SPACE_ID);
     spaces::require_live(writer.tx(), space_id)?;
     if let Some(due) = &new.due {
         due.validate()?;
@@ -762,7 +762,7 @@ pub(crate) fn delete(writer: &mut Writer<'_>, id: &str, now: &Now) -> Result<()>
 }
 
 /// Undoes [`delete`]. A task whose space has since been deleted returns to
-/// the Inbox, and one whose event has been deleted comes back without it.
+/// Home, and one whose event has been deleted comes back without it.
 pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     let (space_id, event_id): (String, Option<String>) = writer
         .tx()
@@ -782,7 +782,7 @@ pub(crate) fn restore(writer: &mut Writer<'_>, id: &str) -> Result<()> {
     let space_id = if spaces::is_live(writer.tx(), &space_id)? {
         space_id
     } else {
-        INBOX_SPACE_ID.to_string()
+        HOME_SPACE_ID.to_string()
     };
     let position = next_position(writer.tx(), &space_id)?;
     writer.set(
@@ -909,8 +909,8 @@ mod tests {
     const NOW: &str = "2026-12-14T10:00:00+02:00[Europe/Kyiv]";
 
     #[test]
-    fn the_inbox_id_in_the_query_matches_the_constant() {
-        assert!(COLUMNS.contains(INBOX_SPACE_ID));
+    fn the_home_id_in_the_query_matches_the_constant() {
+        assert!(COLUMNS.contains(HOME_SPACE_ID));
     }
 
     /// Sync merges per field, so an edit must not rewrite fields it did not change.

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use engine::ids::INBOX_SPACE_ID;
+use engine::ids::HOME_SPACE_ID;
 use engine::keyfile::KdfParams;
 use engine::keystore::{KeyStore, MemoryKeyStore};
 use engine::settings::{TextSize, Theme, TimeFormat, WeekStart};
@@ -73,12 +73,12 @@ fn first_launch_to_recovery() {
     assert!(!db::is_plain_sqlite(&vault.database_path()).expect("header"));
     assert_eq!(vault.recovery_code().expect("code"), code);
 
-    // The seeded Inbox is there.
+    // The seeded Home space is there.
     let spaces = vault.spaces().expect("spaces");
     assert_eq!(spaces.len(), 1);
-    assert_eq!(spaces[0].id, INBOX_SPACE_ID);
-    assert_eq!(spaces[0].name, "Inbox");
-    assert!(spaces[0].is_inbox);
+    assert_eq!(spaces[0].id, HOME_SPACE_ID);
+    assert_eq!(spaces[0].name, "Home");
+    assert!(spaces[0].is_home);
 
     vault.acknowledge_recovery_code().expect("acknowledge");
     drop(vault);
@@ -128,7 +128,7 @@ fn first_launch_to_recovery() {
     vault
         .unlock_with_recovery_code(&code.to_lowercase(), None)
         .expect("unlock");
-    assert_eq!(vault.spaces().expect("spaces")[0].name, "Inbox");
+    assert_eq!(vault.spaces().expect("spaces")[0].name, "Home");
     drop(vault);
 
     let vault = machine.launch();
@@ -371,25 +371,25 @@ fn edits_go_through_the_change_log_and_persist() {
     vault.create(None).expect("create");
 
     vault
-        .write(|w| w.set("spaces", INBOX_SPACE_ID, &[("name", json!("In tray"))]))
+        .write(|w| w.set("spaces", HOME_SPACE_ID, &[("name", json!("In tray"))]))
         .expect("rename");
     assert_eq!(vault.spaces().expect("spaces")[0].name, "In tray");
 
     // A failed edit leaves nothing behind.
     let failed = vault.write(|w| {
-        w.set("spaces", INBOX_SPACE_ID, &[("name", json!("half done"))])?;
-        w.set("spaces", INBOX_SPACE_ID, &[("no_such_column", json!(1))])
+        w.set("spaces", HOME_SPACE_ID, &[("name", json!("half done"))])?;
+        w.set("spaces", HOME_SPACE_ID, &[("no_such_column", json!(1))])
     });
     assert!(failed.is_err());
     assert_eq!(vault.spaces().expect("spaces")[0].name, "In tray");
 
     // A soft-deleted space disappears from the list and comes back on restore.
     vault
-        .write(|w| w.delete("spaces", INBOX_SPACE_ID))
+        .write(|w| w.delete("spaces", HOME_SPACE_ID))
         .expect("delete");
     assert_eq!(vault.spaces().expect("spaces"), []);
     vault
-        .write(|w| w.restore("spaces", INBOX_SPACE_ID))
+        .write(|w| w.restore("spaces", HOME_SPACE_ID))
         .expect("restore");
     drop(vault);
 
@@ -415,8 +415,8 @@ fn a_database_of_this_version_reopens_without_an_upgrade() {
 
     let vault = machine.launch();
     assert!(matches!(vault.status(), Status::Ready { .. }));
-    let inbox = vault.spaces().expect("spaces");
-    assert_eq!(inbox.first().map(|space| space.open_tasks), Some(1));
+    let spaces = vault.spaces().expect("spaces");
+    assert_eq!(spaces.first().map(|space| space.open_tasks), Some(1));
     let backups = machine.dir.path().join("data").join("backups");
     let schema_backups = std::fs::read_dir(&backups).map_or(0, |entries| {
         entries

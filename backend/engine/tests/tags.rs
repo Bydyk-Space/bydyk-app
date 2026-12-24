@@ -6,7 +6,7 @@
 use engine::dates::Now;
 use engine::events::{EventEdit, NewEvent, When};
 use engine::feeds::NewFeed;
-use engine::ids::INBOX_SPACE_ID;
+use engine::ids::HOME_SPACE_ID;
 use engine::keystore::MemoryKeyStore;
 use engine::tags::{Color, Tag};
 use engine::tasks::{NewTask, Task, TaskEdit};
@@ -78,8 +78,8 @@ fn a_space_starts_with_a_tag_named_after_it_in_a_color_of_its_own() {
             .collect()
     };
     assert_eq!(
-        look(&vault, INBOX_SPACE_ID),
-        [("Inbox".to_string(), Color::Slate)]
+        look(&vault, HOME_SPACE_ID),
+        [("Home".to_string(), Color::Slate)]
     );
 
     let work = vault.create_space("Work").expect("space");
@@ -124,7 +124,7 @@ fn tag_names_are_checked() {
     ));
     // Another space can use the same name, and a tag can keep its own.
     vault
-        .create_tag(INBOX_SPACE_ID, "Urgent", None)
+        .create_tag(HOME_SPACE_ID, "Urgent", None)
         .expect("tag");
     vault
         .update_tag(&urgent, "URGENT", Color::Rose)
@@ -155,8 +155,8 @@ fn a_task_gets_the_first_tag_unless_others_are_picked_and_always_keeps_one() {
     let picked = add(&mut vault, "picked", &work, &[&talks, &urgent]);
     assert_eq!(picked.tags, [urgent.clone(), talks.clone()]);
     assert_eq!(
-        add(&mut vault, "inbox", INBOX_SPACE_ID, &[]).tags,
-        [INBOX_SPACE_ID.to_string()]
+        add(&mut vault, "home", HOME_SPACE_ID, &[]).tags,
+        [HOME_SPACE_ID.to_string()]
     );
 
     let retagged = retag(&mut vault, &plain, &[&talks]).expect("retag");
@@ -169,9 +169,9 @@ fn a_task_gets_the_first_tag_unless_others_are_picked_and_always_keeps_one() {
         retag(&mut vault, &both, &[]),
         Err(Error::Invalid(_))
     ));
-    let inbox_tag = INBOX_SPACE_ID.to_string();
+    let home_tag = HOME_SPACE_ID.to_string();
     assert!(matches!(
-        retag(&mut vault, &both, &[&inbox_tag]),
+        retag(&mut vault, &both, &[&home_tag]),
         Err(Error::NotFound("tag"))
     ));
     assert!(
@@ -179,7 +179,7 @@ fn a_task_gets_the_first_tag_unless_others_are_picked_and_always_keeps_one() {
             .create_task(&NewTask {
                 title: "stray".into(),
                 space_id: Some(work.clone()),
-                tags: vec![inbox_tag],
+                tags: vec![home_tag],
                 ..NewTask::default()
             })
             .is_err()
@@ -268,7 +268,7 @@ fn a_tag_cannot_be_deleted_while_something_has_no_other() {
 }
 
 #[test]
-fn what_returns_to_the_inbox_takes_the_inbox_tag() {
+fn what_returns_to_home_takes_the_home_tag() {
     let (_dir, mut vault) = vault();
     let work = vault.create_space("Work").expect("space");
     let task = add(&mut vault, "orphan", &work, &[]);
@@ -277,8 +277,8 @@ fn what_returns_to_the_inbox_takes_the_inbox_tag() {
 
     vault.restore_task(&task.id).expect("restore");
     let back = vault.task(&task.id).expect("task");
-    assert_eq!(back.space_id, INBOX_SPACE_ID);
-    assert_eq!(back.tags, [INBOX_SPACE_ID.to_string()]);
+    assert_eq!(back.space_id, HOME_SPACE_ID);
+    assert_eq!(back.tags, [HOME_SPACE_ID.to_string()]);
 
     // A space that comes back has its tags, and its things have theirs.
     let home = vault.create_space("Home").expect("space");

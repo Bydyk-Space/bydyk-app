@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use engine::dates::Now;
-use engine::ids::INBOX_SPACE_ID;
+use engine::ids::HOME_SPACE_ID;
 use engine::keystore::MemoryKeyStore;
 use engine::tasks::NewTask;
 use engine::{Error, Vault, db};
@@ -35,7 +35,7 @@ fn add(vault: &mut Vault, title: &str) {
 
 fn titles(vault: &Vault) -> Vec<String> {
     vault
-        .space_tasks(INBOX_SPACE_ID, true)
+        .space_tasks(HOME_SPACE_ID, true)
         .expect("tasks")
         .into_iter()
         .map(|task| task.title)
