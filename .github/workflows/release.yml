@@ -19,14 +19,14 @@ permissions:
 jobs:
   macos:
     name: Build and publish (macOS, Apple silicon)
-    runs-on: macos-latest
+    runs-on: macos-26
     permissions:
       contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       sha256: ${{ steps.dmg.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Tag matches the app version
         id: version
@@ -43,11 +43,11 @@ jobs:
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 24.24.0
 
       - run: pnpm install --frozen-lockfile
 
@@ -97,14 +97,19 @@ jobs:
       - name: Check the update signature, write latest.json
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          MINISIGN_VERSION: 2.0.1
+          MINISIGN_SHA256: ee31659a00637be255009ebfe056a3cd99d7fce08bc4e48dfdabf7e89c95aea6
         run: |
-          brew install minisign
+          # minisign: the official build, checked against its published checksum.
+          curl -fsSL -o minisign.zip "https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-macos.zip"
+          echo "$MINISIGN_SHA256  minisign.zip" | shasum -a 256 --check --strict
+          unzip -q -o minisign.zip minisign && rm minisign.zip
           bundle=target/release/bundle/macos
           archive="Bydyk_${VERSION}_aarch64.app.tar.gz"
           cp "$bundle/Bydyk.app.tar.gz" "$archive"
           jq -r .plugins.updater.pubkey backend/app/tauri.conf.json | base64 --decode > updater.pub
           base64 --decode < "$bundle/Bydyk.app.tar.gz.sig" > "$archive.minisig"
-          minisign -V -p updater.pub -m "$archive" -x "$archive.minisig"
+          ./minisign -V -p updater.pub -m "$archive" -x "$archive.minisig"
           jq -n \
             --arg version "$VERSION" \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -128,21 +133,21 @@ jobs:
   homebrew:
     name: Update the Homebrew cask
     needs: macos
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     steps:
       # A GitHub App of the org, installed on Bydyk-Space/homebrew-tap only with
       # Contents: read and write. Its ID is the TAP_APP_ID variable and its
       # private key the TAP_APP_PRIVATE_KEY secret; the token lasts an hour.
       - name: Token for the tap
         id: token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.TAP_APP_ID }}
           private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
           owner: Bydyk-Space
           repositories: homebrew-tap
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Bydyk-Space/homebrew-tap
           token: ${{ steps.token.outputs.token }}

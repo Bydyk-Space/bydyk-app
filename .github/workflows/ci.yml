@@ -18,15 +18,15 @@ permissions:
 jobs:
   hygiene:
     name: Hygiene, spelling, secrets
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.13"
+          python-version: "3.13.18"
 
       # The same hooks contributors run locally. The project-tool hooks are
       # skipped here because the `check` job runs them on every platform.
@@ -34,27 +34,45 @@ jobs:
         env:
           SKIP: prettier,eslint,svelte-check,cargo-fmt,cargo-clippy
         run: |
-          pip install pre-commit
+          pip install pre-commit==4.7.0
           pre-commit run --all-files --show-diff-on-failure
 
       - name: Scan history for secrets
-        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.0 git --no-banner --redact /repo
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9 git --no-banner --redact /repo
 
   audit:
     name: Dependency audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The toolchain version comes from rust-toolchain.toml; cargo-deny reads
+      # the dependency graph through it.
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      # The official build, checked against its published checksum.
+      # (EmbarkStudios/cargo-deny-action only fetches the x86-64 build.)
+      - name: Install cargo-deny
+        env:
+          VERSION: 0.22.3
+          SHA256: 7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
+        run: |
+          name="cargo-deny-$VERSION-aarch64-unknown-linux-musl"
+          curl -fsSL -o deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  deny.tar.gz" | sha256sum --check --strict
+          tar -xzf deny.tar.gz --strip-components=1 -C "$HOME/.cargo/bin" "$name/cargo-deny"
+          rm deny.tar.gz
 
       - name: Rust dependencies (advisories, licences, sources)
-        uses: EmbarkStudios/cargo-deny-action@v2
+        run: cargo deny --locked check
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # No cache: this job installs nothing, so there would be no store to save.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 24.24.0
 
       - name: JavaScript dependencies
         run: pnpm audit --audit-level moderate
@@ -66,9 +84,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [macos-26, ubuntu-26.04-arm, windows-2025]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
@@ -80,14 +98,14 @@ jobs:
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # The pnpm version comes from "packageManager" in package.json.
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 24.24.0
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
