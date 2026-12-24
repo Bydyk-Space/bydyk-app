@@ -26,7 +26,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       sha256: ${{ steps.dmg.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tag matches the app version
         id: version
@@ -43,9 +43,9 @@ jobs:
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -135,14 +135,14 @@ jobs:
       # private key the TAP_APP_PRIVATE_KEY secret; the token lasts an hour.
       - name: Token for the tap
         id: token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ vars.TAP_APP_ID }}
           private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
           owner: Bydyk-Space
           repositories: homebrew-tap
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Bydyk-Space/homebrew-tap
           token: ${{ steps.token.outputs.token }}
