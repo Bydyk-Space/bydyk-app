@@ -136,11 +136,12 @@
       </div>
     {/if}
     {#each timed[index] ?? [] as block (block.key)}
-      {@const height = ((block.end - block.start) / HOUR) * hourHeight}
+      {const height = $derived(((block.end - block.start) / HOUR) * hourHeight)}
       <!-- By the room it has: three or more abreast show the title alone,
            and one too short for two lines puts its time and title on one. -->
-      {@const shape =
-        block.columns > 2 ? "narrow" : height >= 2 * LINE_PX + BLOCK_EDGE_PX ? "stack" : "line"}
+      {const shape = $derived(
+        block.columns > 2 ? "narrow" : height >= 2 * LINE_PX + BLOCK_EDGE_PX ? "stack" : "line",
+      )}
       <ul
         class="absolute p-px"
         style:top={share(block.start)}

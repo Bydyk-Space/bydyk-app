@@ -305,7 +305,7 @@
         class="grid flex-1 auto-rows-[minmax(4.5rem,1fr)] grid-cols-7 md:auto-rows-[minmax(6.5rem,1fr)]"
       >
         {#each days.days as day, index (day.date)}
-          {@const outside = day.date.slice(0, 7) !== month}
+          {const outside = $derived(day.date.slice(0, 7) !== month)}
           <section
             class={[
               "group/day flex min-w-0 flex-col border-r border-b nth-[7n]:border-r-0 nth-last-[-n+7]:border-b-0",

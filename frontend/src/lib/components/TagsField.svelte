@@ -48,8 +48,8 @@
   <span class="field-label" id="{uid}-label">Tags</span>
   <div class="flex flex-wrap gap-1.5" role="group" aria-labelledby="{uid}-label">
     {#each available as tag (tag.id)}
-      {@const on = tags.includes(tag.id)}
-      {@const last = on && tags.length === 1}
+      {const on = $derived(tags.includes(tag.id))}
+      {const last = $derived(on && tags.length === 1)}
       <button
         class={[
           "focus-visible:ring-ring/50 flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm outline-none focus-visible:ring-[3px]",

@@ -82,7 +82,7 @@
   </div>
   <ul class="grid gap-1.5">
     {#each space.tags as tag, index (tag.id)}
-      {@const reason = kept(tag)}
+      {const reason = $derived(kept(tag))}
       <li class="flex items-center gap-1">
         <Popover.Root
           open={coloring === tag.id}
@@ -97,7 +97,7 @@
           <Popover.Content class="w-auto p-3" align="start">
             <div class="grid grid-cols-6 gap-2.5" role="radiogroup" aria-label="Color">
               {#each tagColors as option (option.value)}
-                {@const chosen = tag.color === option.value}
+                {const chosen = $derived(tag.color === option.value)}
                 <button
                   class={[
                     "ring-offset-popover size-6 cursor-pointer rounded-full ring-offset-2 outline-none focus-visible:ring-2",

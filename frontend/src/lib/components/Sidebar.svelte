@@ -119,7 +119,7 @@
   </div>
   <ul class="grid gap-px" ondragleave={dragLeave} ondrop={drop}>
     {#each app.spaces as space, index (space.id)}
-      {@const href = resolve("/space/[id]", { id: space.id })}
+      {const href = $derived(resolve("/space/[id]", { id: space.id }))}
       <li
         class={[
           "group/space relative flex items-center gap-1 pl-1.5",

@@ -160,8 +160,8 @@
     <span class="field-label" id="space-icon-label">Icon</span>
     <div class="grid w-fit grid-cols-10 gap-1" role="radiogroup" aria-labelledby="space-icon-label">
       {#each spaceIcons as option (option.value)}
-        {@const chosen = icon === option.value}
-        {@const Glyph = option.glyph}
+        {const chosen = $derived(icon === option.value)}
+        {const Glyph = $derived(option.glyph)}
         <button
           class={[
             "focus-visible:ring-ring/50 flex size-8 cursor-pointer items-center justify-center rounded-md outline-none focus-visible:ring-[3px]",
