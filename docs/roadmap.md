@@ -134,6 +134,8 @@ Decided 15 December 2026: events do not repeat. Left out of this step: a day vie
 - Backup and restore. (A plain-format export was dropped on 18 December 2026.)
   - 18 December 2026: daily and on-request backups and restore are built (engine tested; Settings screen checked in a headless browser). Open: restore on a fresh installation with the recovery code.
 - Accessibility pass; user documentation.
+- Database schema: the development migrations were folded into one baseline.
+  - 24 December 2026: done (`0001_baseline.sql`); 0.1.0 ships with schema version 1.
 
 ## Step 7: Sync
 
