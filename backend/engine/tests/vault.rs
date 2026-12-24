@@ -397,46 +397,37 @@ fn edits_go_through_the_change_log_and_persist() {
     assert_eq!(vault.spaces().expect("spaces")[0].name, "In tray");
 }
 
-/// What the first users of a new version go through: a database made by the
-/// previous version is upgraded in place, after a backup, and keeps its data.
+/// A database made by this version opens again as it is: nothing to
+/// upgrade, so no backup is taken. Upgrades themselves, backup first, are
+/// tested in `migrations.rs`; each future migration adds its own test.
 #[test]
-fn a_database_from_the_previous_version_is_upgraded_and_backed_up() {
-    use engine::keys::RootKey;
-    use engine::migrations::{self, MIGRATIONS};
-
+fn a_database_of_this_version_reopens_without_an_upgrade() {
     let machine = Machine::with_keychain();
-    let data_dir = machine.dir.path().join("data");
-    let db_path = data_dir.join("bydyk.db");
-    let backups = data_dir.join("backups");
-
-    // Build a schema-1 database by hand, as version 0.1.0 would have left it.
-    let key = RootKey::generate().expect("random");
-    machine.keychain.store(&key).expect("store");
-    {
-        let mut conn = db::open(&db_path, &key.database_key()).expect("open");
-        migrations::migrate_with(&mut conn, &db_path, &backups, &MIGRATIONS[..1])
-            .expect("schema 1");
-        // Spaces were called scopes until schema 9.
-        conn.execute("UPDATE scopes SET name = 'In tray'", [])
-            .expect("rename");
-    }
-    assert!(!backups.exists());
-
     let mut vault = machine.launch();
-    assert!(matches!(vault.status(), Status::Ready { .. }));
-    let spaces = vault.spaces().expect("spaces");
-    let inbox = spaces.first().expect("the Inbox");
-    assert_eq!((inbox.name.as_str(), inbox.open_tasks), ("In tray", 0));
+    vault.create(None).expect("create");
     vault
         .create_task(&engine::tasks::NewTask {
-            title: "works after the upgrade".into(),
+            title: "kept".into(),
             ..Default::default()
         })
         .expect("create task");
+    drop(vault);
 
-    let saved: Vec<_> = std::fs::read_dir(&backups)
-        .expect("a backup folder")
-        .flatten()
-        .collect();
-    assert_eq!(saved.len(), 1, "one backup, taken before upgrading");
+    let vault = machine.launch();
+    assert!(matches!(vault.status(), Status::Ready { .. }));
+    let inbox = vault.spaces().expect("spaces");
+    assert_eq!(inbox.first().map(|space| space.open_tasks), Some(1));
+    let backups = machine.dir.path().join("data").join("backups");
+    let schema_backups = std::fs::read_dir(&backups).map_or(0, |entries| {
+        entries
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("bydyk-schema")
+            })
+            .count()
+    });
+    assert_eq!(schema_backups, 0);
 }

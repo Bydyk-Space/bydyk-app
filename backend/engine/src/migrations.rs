@@ -37,88 +37,16 @@ pub struct Migration {
 }
 
 /// Append only. Never edit or reorder a migration that has shipped.
-pub const MIGRATIONS: &[Migration] = &[
-    Migration {
-        version: 1,
-        name: "foundations",
-        sql: include_str!("../migrations/0001_foundations.sql"),
-    },
-    Migration {
-        version: 2,
-        name: "tasks",
-        sql: include_str!("../migrations/0002_tasks.sql"),
-    },
-    Migration {
-        version: 3,
-        name: "events",
-        sql: include_str!("../migrations/0003_events.sql"),
-    },
-    Migration {
-        version: 4,
-        name: "conference status",
-        sql: include_str!("../migrations/0004_conference_status.sql"),
-    },
-    Migration {
-        version: 5,
-        name: "event type",
-        sql: include_str!("../migrations/0005_event_type.sql"),
-    },
-    Migration {
-        version: 6,
-        name: "feeds",
-        sql: include_str!("../migrations/0006_feeds.sql"),
-    },
-    Migration {
-        version: 7,
-        name: "feed responses",
-        sql: include_str!("../migrations/0007_feed_responses.sql"),
-    },
-    Migration {
-        version: 8,
-        name: "scope color",
-        sql: include_str!("../migrations/0008_scope_color.sql"),
-    },
-    Migration {
-        version: 9,
-        name: "spaces",
-        sql: include_str!("../migrations/0009_spaces.sql"),
-    },
-    Migration {
-        version: 10,
-        name: "reminders",
-        sql: include_str!("../migrations/0010_reminders.sql"),
-    },
-    Migration {
-        version: 11,
-        name: "cfp deadline",
-        sql: include_str!("../migrations/0011_cfp_deadline.sql"),
-    },
-    Migration {
-        version: 12,
-        name: "work time",
-        sql: include_str!("../migrations/0012_work_time.sql"),
-    },
-    Migration {
-        version: 13,
-        name: "task repeat",
-        sql: include_str!("../migrations/0013_task_repeat.sql"),
-    },
-    Migration {
-        version: 14,
-        name: "task days",
-        sql: include_str!("../migrations/0014_task_days.sql"),
-    },
-    Migration {
-        version: 15,
-        name: "tags",
-        sql: include_str!("../migrations/0015_tags.sql"),
-    },
-    Migration {
-        version: 16,
-        name: "space icon",
-        sql: include_str!("../migrations/0016_space_icon.sql"),
-    },
-];
+///
+/// The first is the schema of the first release, 0.1.0: the migrations made
+/// during development were folded into it before anything shipped. Each
+/// change after it is a new migration, with a test that a database holding
+/// data from the version before is carried over.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "baseline",
+    sql: include_str!("../migrations/0001_baseline.sql"),
+}];
 
 const BACKUPS_TO_KEEP: usize = 5;
 const BACKUP_PREFIX: &str = "bydyk-schema";
@@ -264,123 +192,6 @@ mod tests {
         assert!(!fixture.backups().exists());
     }
 
-    /// Rows of three text columns.
-    fn rows(conn: &Connection, sql: &str) -> Vec<[String; 3]> {
-        let mut statement = conn.prepare(sql).expect("prepare");
-        statement
-            .query_map([], |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]))
-            .expect("query")
-            .collect::<rusqlite::Result<_>>()
-            .expect("rows")
-    }
-
-    const INBOX: &str = "00000000-0000-7000-8000-000000000001";
-    const DEVICE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-    /// A database as it was before tags (migration 15), with things in it.
-    fn before_tags(fixture: &Fixture) -> Connection {
-        let mut conn = fixture.open();
-        let before: Vec<Migration> = MIGRATIONS
-            .iter()
-            .filter(|m| m.version < 15)
-            .map(|m| Migration {
-                version: m.version,
-                name: m.name,
-                sql: m.sql,
-            })
-            .collect();
-        fixture.migrate(&mut conn, &before).expect("to 14");
-        conn.execute_batch(&format!(
-            "INSERT INTO local_settings (key, value) VALUES ('device_id', '{DEVICE}');
-             INSERT INTO spaces (id, name, color, position, created_at) VALUES
-                 ('work', 'Work', 'plum', 0, 10),
-                 ('home', 'Home', '', 1, 20),
-                 ('late', 'Late', 'slate', 2, 30);
-             INSERT INTO spaces (id, name, color, created_at, deleted_at)
-                 VALUES ('gone', 'Gone', 'sage', 40, 50);
-             INSERT INTO tasks (id, space_id, title) VALUES
-                 ('task-1', 'work', 'one'), ('task-2', '{INBOX}', 'two');
-             INSERT INTO events (id, space_id, title) VALUES ('event-1', 'home', 'three');
-             INSERT INTO feeds (id, space_id) VALUES ('feed-1', 'gone');
-             INSERT INTO changes (hlc, table_name, row_id, column_name, value) VALUES
-                 ('000000000001-0000-{DEVICE}', 'spaces', 'work', 'color', '\"plum\"'),
-                 ('000000000002-0000-{DEVICE}', 'spaces', 'work', 'name', '\"Work\"');"
-        ))
-        .expect("old data");
-        conn
-    }
-
-    #[test]
-    fn spaces_hand_their_color_to_a_first_tag_that_everything_in_them_gets() {
-        let fixture = Fixture::new();
-        let mut conn = before_tags(&fixture);
-        fixture
-            .migrate(&mut conn, MIGRATIONS)
-            .expect("to the latest");
-
-        // Chosen colors are kept. Spaces without one keep the color they
-        // were shown in: the first ones no live space had chosen, the Inbox
-        // before the others.
-        assert_eq!(
-            rows(
-                &conn,
-                "SELECT id || '=' || space_id, name, color FROM tags ORDER BY created_at"
-            ),
-            [
-                [&format!("{INBOX}={INBOX}"), "Inbox", "steel"],
-                ["work=work", "Work", "plum"],
-                ["home=home", "Home", "sage"],
-                ["late=late", "Late", "slate"],
-                ["gone=gone", "Gone", "sage"],
-            ]
-        );
-        assert_eq!(
-            rows(
-                &conn,
-                "SELECT id, item_id, tag_id FROM item_tags WHERE tagged = 1 ORDER BY id"
-            ),
-            [
-                ["event-1:home", "event-1", "home"],
-                ["feed-1:gone", "feed-1", "gone"],
-                ["task-1:work", "task-1", "work"],
-                [&format!("task-2:{INBOX}"), "task-2", INBOX],
-            ]
-        );
-
-        // Every new cell is in the change log once, under a stamp of this
-        // device that reads as one and is later than what was there.
-        let logged = rows(
-            &conn,
-            "SELECT hlc, row_id, column_name FROM changes
-              WHERE table_name IN ('tags', 'item_tags') ORDER BY hlc",
-        );
-        assert_eq!(logged.len(), 5 * 5 + 4 * 3);
-        for entry in &logged {
-            let hlc = crate::hlc::Hlc::parse(&entry[0]).expect("a clock stamp");
-            assert_eq!(hlc.device(), DEVICE);
-            assert!(hlc.millis() > 2);
-        }
-        assert_eq!(
-            rows(
-                &conn,
-                "SELECT value, row_id, column_name FROM changes
-                  WHERE table_name = 'tags' AND row_id = 'work' AND column_name = 'name'"
-            ),
-            [["\"Work\"", "work", "name"]]
-        );
-
-        // Spaces have no color any more, in the table or in the log.
-        assert!(conn.prepare("SELECT color FROM spaces").is_err());
-        let left: i64 = conn
-            .query_row(
-                "SELECT count(*) FROM changes WHERE table_name = 'spaces'",
-                [],
-                |row| row.get(0),
-            )
-            .expect("count");
-        assert_eq!(left, 1, "the name's entry stays");
-    }
-
     #[test]
     fn migrating_twice_does_nothing_the_second_time() {
         let fixture = Fixture::new();
@@ -460,121 +271,36 @@ mod tests {
         }
     }
 
-    /// Migration 4 renames the submission status and two of its values, in
-    /// the table and in the change log.
-    #[test]
-    fn the_submission_status_becomes_the_conference_status() {
-        let fixture = Fixture::new();
-        let mut conn = fixture.open();
-        fixture
-            .migrate(&mut conn, &MIGRATIONS[..3])
-            .expect("to version 3");
-        for (id, submission) in [
-            ("a", "to_submit"),
-            ("b", "submitted"),
-            ("c", "accepted"),
-            ("d", "rejected"),
-        ] {
-            conn.execute(
-                "INSERT INTO events (id, submission) VALUES (?1, ?2)",
-                [id, submission],
-            )
-            .expect("insert event");
-            conn.execute(
-                "INSERT INTO changes (hlc, table_name, row_id, column_name, value)
-                 VALUES (?1, 'events', ?1, 'submission', ?2)",
-                [id, &format!("\"{submission}\"")],
-            )
-            .expect("insert change");
-        }
-
-        fixture
-            .migrate(&mut conn, &MIGRATIONS[..4])
-            .expect("to version 4");
-
-        let read = |sql: &str| -> Vec<String> {
-            let mut statement = conn.prepare(sql).expect("prepare");
-            statement
-                .query_map([], |row| row.get(0))
-                .expect("query")
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .expect("rows")
-        };
-        assert_eq!(
-            read("SELECT conference_status FROM events ORDER BY id"),
-            ["attending", "submitted", "speaking", "rejected"]
-        );
-        assert_eq!(
-            read(
-                "SELECT value FROM changes WHERE column_name = 'conference_status' ORDER BY row_id"
-            ),
-            [
-                "\"attending\"",
-                "\"submitted\"",
-                "\"speaking\"",
-                "\"rejected\""
-            ]
-        );
-        assert_eq!(
-            read("SELECT name FROM pragma_table_info('events') WHERE name = 'submission'"),
-            [] as [&str; 0]
-        );
-    }
-
-    /// Migration 5 turns the conference flag into an event type, in the
-    /// table and in the change log.
-    #[test]
-    fn the_conference_flag_becomes_the_event_type() {
-        let fixture = Fixture::new();
-        let mut conn = fixture.open();
-        fixture
-            .migrate(&mut conn, &MIGRATIONS[..4])
-            .expect("to version 4");
-        for (id, conference, logged) in [("a", 1, "true"), ("b", 0, "false")] {
-            conn.execute(
-                "INSERT INTO events (id, conference) VALUES (?1, ?2)",
-                rusqlite::params![id, conference],
-            )
-            .expect("insert event");
-            conn.execute(
-                "INSERT INTO changes (hlc, table_name, row_id, column_name, value)
-                 VALUES (?1, 'events', ?1, 'conference', ?2)",
-                [id, logged],
-            )
-            .expect("insert change");
-        }
-
-        fixture
-            .migrate(&mut conn, &MIGRATIONS[..5])
-            .expect("to version 5");
-
-        let read = |sql: &str| -> Vec<String> {
-            let mut statement = conn.prepare(sql).expect("prepare");
-            statement
-                .query_map([], |row| row.get(0))
-                .expect("query")
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .expect("rows")
-        };
-        assert_eq!(
-            read("SELECT event_type FROM events ORDER BY id"),
-            ["conference", "other"]
-        );
-        assert_eq!(
-            read("SELECT value FROM changes WHERE column_name = 'event_type' ORDER BY row_id"),
-            ["\"conference\"", "\"other\""]
-        );
-        assert_eq!(
-            read("SELECT name FROM pragma_table_info('events') WHERE name = 'conference'"),
-            [] as [&str; 0]
-        );
-    }
-
     #[test]
     fn shipped_migrations_apply_to_a_new_database() {
         let fixture = Fixture::new();
         let mut conn = fixture.open();
         let report = fixture.migrate(&mut conn, MIGRATIONS).expect("migrate");
         assert_eq!(report.to as usize, MIGRATIONS.len());
+    }
+
+    /// The Inbox and its first tag exist from the start, with the ids every
+    /// device shares.
+    #[test]
+    fn a_new_database_starts_with_the_inbox_and_its_tag() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, MIGRATIONS).expect("migrate");
+        let inbox = crate::ids::INBOX_SPACE_ID;
+        let space: (String, String) = conn
+            .query_row("SELECT id, name FROM spaces", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .expect("one space");
+        assert_eq!(space, (inbox.to_string(), "Inbox".to_string()));
+        let tag: (String, String, String) = conn
+            .query_row("SELECT id, space_id, name FROM tags", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .expect("one tag");
+        assert_eq!(
+            tag,
+            (inbox.to_string(), inbox.to_string(), "Inbox".to_string())
+        );
     }
 }

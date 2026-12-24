@@ -1,7 +1,7 @@
 # Releasing Bydyk
 
 How a version of Bydyk gets from `main` to users: the GitHub release, the app's own updater and the
-Homebrew cask. For maintainers with push access to `Bydyk-App/bydyk.app`.
+Homebrew cask. For maintainers with push access to `Bydyk-App/bydyk-app`.
 
 ## What a release is
 
@@ -17,11 +17,13 @@ which publishes a GitHub release with three files:
 It then points the cask in [Bydyk-App/homebrew-tap](https://github.com/Bydyk-App/homebrew-tap) at
 the new `.dmg`. Only macOS on Apple silicon is built so far.
 
-## Before the first release only
+## Database migrations
 
-- Squash the database migrations into one baseline (decided on 18 December 2026). Confirm the
-  baseline's number first; numbering it after the last development migration keeps existing
-  development databases working.
+The schema of 0.1.0 is one baseline, `backend/engine/migrations/0001_baseline.sql`; the migrations
+made during development were folded into it on 24 December 2026. From then on a migration that has
+been released is never edited: every schema change is a new numbered file, listed in
+`MIGRATIONS` in `backend/engine/src/migrations.rs`, with a test that data from the version before is
+carried over. Users' databases are upgraded at launch, after a backup copy is taken.
 
 ## Release step by step
 
@@ -63,7 +65,7 @@ the new `.dmg`. Only macOS on Apple silicon is built so far.
 - The updater sees it:
 
   ```sh
-  curl -sL https://github.com/Bydyk-App/bydyk.app/releases/latest/download/latest.json | jq .version
+  curl -sL https://github.com/Bydyk-App/bydyk-app/releases/latest/download/latest.json | jq .version
   ```
 
 - Homebrew sees it: `brew update && brew info --cask bydyk-app/tap/bydyk`.
@@ -81,7 +83,7 @@ the new `.dmg`. Only macOS on Apple silicon is built so far.
 
 ## Secrets and settings
 
-In `Bydyk-App/bydyk.app` › Settings › Secrets and variables › Actions:
+In `Bydyk-App/bydyk-app` › Settings › Secrets and variables › Actions:
 
 | Name                                 | Kind     | What it is                                                                   |
 | ------------------------------------ | -------- | ---------------------------------------------------------------------------- |
@@ -114,7 +116,7 @@ Changing the key takes two releases, because installed copies trust only the old
 
 On the app's settings page (organization settings › Developer settings › GitHub Apps ›
 bydyk-bot), generate a new private key, store it with
-`gh secret set TAP_APP_PRIVATE_KEY --repo Bydyk-App/bydyk.app < new-key.pem`, delete the old key
+`gh secret set TAP_APP_PRIVATE_KEY --repo Bydyk-App/bydyk-app < new-key.pem`, delete the old key
 there, and delete the downloaded `.pem`.
 
 ### Apple signing (not set up yet)
