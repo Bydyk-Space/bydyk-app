@@ -95,7 +95,8 @@ pre-commit install
 - **On push:** the Rust tests, the frontend unit tests, a check that the generated bindings are committed, and
   `cargo deny check` (install with `cargo install cargo-deny --locked`).
 
-CI runs the same checks on macOS, Linux and Windows, plus a weekly dependency audit.
+CI runs the same checks on Linux (ARM), plus a weekly dependency audit; macOS is built by each
+release.
 
 ### Frontend tests
 
