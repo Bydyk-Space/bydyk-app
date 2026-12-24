@@ -2,7 +2,7 @@ name: Release
 
 # Pushing a tag such as v0.2.0 builds the macOS app, publishes it as a GitHub
 # release with the files the app's own updater reads (latest.json and a signed
-# archive), and points the Homebrew cask (Bydyk-App/homebrew-tap) at it. The
+# archive), and points the Homebrew cask (Bydyk-Space/homebrew-tap) at it. The
 # tag must match "version" in backend/app/tauri.conf.json.
 
 on:
@@ -130,7 +130,7 @@ jobs:
     needs: macos
     runs-on: ubuntu-latest
     steps:
-      # A GitHub App of the org, installed on Bydyk-App/homebrew-tap only with
+      # A GitHub App of the org, installed on Bydyk-Space/homebrew-tap only with
       # Contents: read and write. Its ID is the TAP_APP_ID variable and its
       # private key the TAP_APP_PRIVATE_KEY secret; the token lasts an hour.
       - name: Token for the tap
@@ -139,12 +139,12 @@ jobs:
         with:
           app-id: ${{ vars.TAP_APP_ID }}
           private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
-          owner: Bydyk-App
+          owner: Bydyk-Space
           repositories: homebrew-tap
 
       - uses: actions/checkout@v4
         with:
-          repository: Bydyk-App/homebrew-tap
+          repository: Bydyk-Space/homebrew-tap
           token: ${{ steps.token.outputs.token }}
 
       - name: Point the cask at the new release
