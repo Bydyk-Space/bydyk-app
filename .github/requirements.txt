@@ -1,0 +1,2 @@
+# Python tools CI installs; Dependabot keeps them current.
+pre-commit==4.7.0

@@ -2,7 +2,7 @@ name: Release
 
 # Pushing a tag such as v0.2.0 builds the macOS app and publishes it as a
 # GitHub release: the .dmg, the files the app's own updater reads (latest.json
-# and a signed archive), an SBOM and a file of SHA-256 checksums. It then
+# and a signed archive), two SBOMs and a file of SHA-256 checksums. It then
 # points the Homebrew cask (Bydyk-Space/homebrew-tap) at the new .dmg. The tag
 # must match "version" in backend/app/tauri.conf.json; `just release` takes
 # care of both.
@@ -51,7 +51,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.24.0
+          node-version: 26
 
       - run: pnpm install --frozen-lockfile
 
@@ -96,24 +96,18 @@ jobs:
           echo "path=$dmg" >> "$GITHUB_OUTPUT"
           echo "sha256=$(shasum -a 256 "$dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      # The app accepts an update only with a signature from this key pair, so
-      # a release signed with any other key would reach no one: refuse it here.
+      # The app accepts an update only with a signature from this key pair, for
+      # the version announced, so a release signed otherwise would reach no one:
+      # refuse it here. backend/tools checks it with the crates the updater uses.
       - name: Check the update signature, write latest.json
         env:
-          MINISIGN_SHA256: ee31659a00637be255009ebfe056a3cd99d7fce08bc4e48dfdabf7e89c95aea6
-          MINISIGN_VERSION: 2.0.1
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # minisign: the official build, checked against its published checksum.
-          curl -fsSL -o minisign.zip "https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-macos.zip"
-          echo "$MINISIGN_SHA256  minisign.zip" | shasum -a 256 --check --strict
-          unzip -q -o minisign.zip minisign && rm minisign.zip
           bundle=target/release/bundle/macos
           archive="Bydyk_${VERSION}_aarch64.app.tar.gz"
           cp "$bundle/Bydyk.app.tar.gz" "$archive"
-          jq -r .plugins.updater.pubkey backend/app/tauri.conf.json | base64 --decode > updater.pub
-          base64 --decode < "$bundle/Bydyk.app.tar.gz.sig" > "$archive.minisig"
-          ./minisign -V -p updater.pub -m "$archive" -x "$archive.minisig"
+          cargo run --locked --quiet -p tools --bin verify-update -- "$archive" \
+            "$bundle/Bydyk.app.tar.gz.sig" "$(jq -r .plugins.updater.pubkey backend/app/tauri.conf.json)" "$VERSION"
           jq -n \
             --arg version "$VERSION" \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -122,43 +116,32 @@ jobs:
             '{version: $version, pub_date: $date, notes: "", platforms: {"darwin-aarch64": {signature: $signature, url: $url}}}' \
             > latest.json
 
-      # What the app is made of, as one CycloneDX SBOM: the Rust crates
-      # compiled into it (no build or dev dependencies) and the npm packages
-      # bundled into its window (production dependencies without peers, which
-      # only build it). Both tools are official builds checked against pinned
-      # checksums.
-      - name: Write the SBOM
+      # What the app is made of, as two CycloneDX SBOMs: the Rust crates
+      # compiled into it (no build or dev dependencies) and the frontend's npm
+      # production dependencies, as pnpm lists them. install-action fetches the
+      # official cargo-cyclonedx build and checks it against the checksum this
+      # version of the action carries, so Dependabot's updates of the action
+      # bring newer builds.
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-cyclonedx
+
+      - name: Write the SBOMs
         env:
-          CARGO_CYCLONEDX_SHA256: 4c39e13494d51c9d7f63e2923e7afdb5648a7a806a9ed7684dbe3786d2e2d1da
-          CARGO_CYCLONEDX_VERSION: 0.5.10
-          CYCLONEDX_CLI_SHA256: 750c148780154833f6401f9067d08c5a4c31567b6ee3c26c062c3a95c62d741c
-          CYCLONEDX_CLI_VERSION: 0.33.1
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          tools="$RUNNER_TEMP/sbom-tools" && mkdir -p "$tools"
-          curl -fsSL -o "$tools/cc.tar.xz" "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-$CARGO_CYCLONEDX_VERSION/cargo-cyclonedx-aarch64-apple-darwin.tar.xz"
-          echo "$CARGO_CYCLONEDX_SHA256  $tools/cc.tar.xz" | shasum -a 256 --check --strict
-          tar -xJf "$tools/cc.tar.xz" -C "$tools" --strip-components=1
-          curl -fsSL -o "$tools/cyclonedx" "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v$CYCLONEDX_CLI_VERSION/cyclonedx-osx-arm64"
-          echo "$CYCLONEDX_CLI_SHA256  $tools/cyclonedx" | shasum -a 256 --check --strict
-          chmod +x "$tools/cyclonedx"
-
-          work="$RUNNER_TEMP/sbom" && mkdir -p "$work"
-          "$tools/cargo-cyclonedx" cyclonedx --manifest-path backend/app/Cargo.toml --format json \
+          rust="Bydyk_${VERSION}_aarch64_rust.cdx.json"
+          cargo cyclonedx --manifest-path backend/app/Cargo.toml --format json \
             --spec-version 1.7 --target aarch64-apple-darwin --no-build-deps --override-filename sbom-rust --quiet
           # Cargo names local crates by path; keep the runner's out of it.
-          sed "s#file://$GITHUB_WORKSPACE/#file:///bydyk/#g" backend/app/sbom-rust.json > "$work/rust.cdx.json"
-          rm backend/app/sbom-rust.json backend/engine/sbom-rust.json
-          pnpm sbom --sbom-format cyclonedx --prod --filter frontend --out "$work/frontend-all.cdx.json"
-          (cd frontend && node scripts/sbom-without-peers.mjs "$work/frontend-all.cdx.json" "$work/frontend.cdx.json")
+          sed "s#file://$GITHUB_WORKSPACE/#file:///bydyk/#g" backend/app/sbom-rust.json > "$rust"
+          rm backend/*/sbom-rust.json
 
-          sbom="Bydyk_${VERSION}_aarch64.cdx.json"
-          "$tools/cyclonedx" merge --hierarchical --name Bydyk --version "$VERSION" \
-            --input-files "$work/rust.cdx.json" "$work/frontend.cdx.json" \
-            --output-format json --output-version v1_7 --output-file "$sbom"
-          "$tools/cyclonedx" validate --input-file "$sbom" --input-version v1_7 --fail-on-errors
-          if grep -q "$HOME" "$sbom"; then
-            echo "::error::The SBOM contains build machine paths ($HOME)"
+          frontend="Bydyk_${VERSION}_frontend.cdx.json"
+          pnpm sbom --sbom-format cyclonedx --prod --filter frontend --out "$frontend"
+
+          if grep -l "$HOME" "$rust" "$frontend"; then
+            echo "::error::An SBOM contains build machine paths ($HOME)"
             exit 1
           fi
 
@@ -170,8 +153,8 @@ jobs:
         run: |
           sums="Bydyk_${VERSION}_SHA256.txt"
           cp "${{ steps.dmg.outputs.path }}" .
-          shasum -a 256 "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.cdx.json" \
-            "Bydyk_${VERSION}_aarch64.dmg" > "$sums"
+          shasum -a 256 "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.dmg" \
+            "Bydyk_${VERSION}_aarch64_rust.cdx.json" "Bydyk_${VERSION}_frontend.cdx.json" > "$sums"
           shasum -a 256 --check --strict "$sums"
           cat "$sums"
 
@@ -184,8 +167,9 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Bydyk $VERSION" --generate-notes \
-            "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.cdx.json" \
-            "Bydyk_${VERSION}_aarch64.dmg" "Bydyk_${VERSION}_SHA256.txt" latest.json
+            "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.dmg" \
+            "Bydyk_${VERSION}_aarch64_rust.cdx.json" "Bydyk_${VERSION}_frontend.cdx.json" \
+            "Bydyk_${VERSION}_SHA256.txt" latest.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
   homebrew:

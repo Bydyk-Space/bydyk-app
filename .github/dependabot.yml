@@ -1,4 +1,4 @@
-# Weekly dependency update pull requests: one per ecosystem, with every
+# Monthly dependency update pull requests: one per ecosystem, with every
 # update in it, major ones included.
 version: 2
 updates:
@@ -9,7 +9,16 @@ updates:
           - "*"
     package-ecosystem: cargo
     schedule:
-      interval: weekly
+      interval: monthly
+
+  - directory: /
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    package-ecosystem: github-actions
+    schedule:
+      interval: monthly
 
   - directory: /
     groups:
@@ -24,13 +33,35 @@ updates:
           - version-update:semver-major
     package-ecosystem: npm
     schedule:
-      interval: weekly
+      interval: monthly
 
-  - directory: /
+  # The Python tools CI installs (.github/requirements.txt).
+  - directory: /.github
     groups:
-      github-actions:
+      python:
         patterns:
           - "*"
-    package-ecosystem: github-actions
+    package-ecosystem: pip
     schedule:
-      interval: weekly
+      interval: monthly
+
+  # The hooks in .pre-commit-config.yaml; cargo-deny and gitleaks among them,
+  # which CI runs through the same hooks.
+  - directory: /
+    groups:
+      pre-commit:
+        patterns:
+          - "*"
+    package-ecosystem: pre-commit
+    schedule:
+      interval: monthly
+
+  # The Rust version in rust-toolchain.toml.
+  - directory: /
+    groups:
+      rust-toolchain:
+        patterns:
+          - "*"
+    package-ecosystem: rust-toolchain
+    schedule:
+      interval: monthly

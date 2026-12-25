@@ -25,30 +25,32 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Any 3.15 release; the newest the runner has.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
         with:
-          python-version: "3.13.18"
+          python-version: "3.15"
 
       # The hooks' own environments (gitleaks, for one, is built from source)
-      # only change when the hook versions or Python do.
+      # only change when the hook versions, pre-commit or Python do.
       - name: Cache pre-commit environments
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          key: pre-commit-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml', '.github/requirements.txt') }}
           path: ~/.cache/pre-commit
 
+      - name: Install pre-commit
+        run: pip install --requirement .github/requirements.txt
+
       # The same hooks contributors run locally. The project-tool hooks are
-      # skipped here because the `check` job runs them.
+      # skipped here because the frontend and rust jobs run them.
       - name: pre-commit
         env:
           SKIP: clippy,eslint,fmt,prettier,svelte-check
-        run: |
-          pip install pre-commit==4.7.0
-          pre-commit run --all-files --show-diff-on-failure
+        run: pre-commit run --all-files --show-diff-on-failure
 
       - name: Scan history for secrets
-        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9 git --no-banner --redact /repo
+        run: pre-commit run gitleaks-history --all-files --hook-stage manual
 
   audit:
     name: Dependency audit
@@ -61,46 +63,145 @@ jobs:
       - name: Install Rust
         run: rustup show active-toolchain || rustup toolchain install
 
-      # The official build, checked against its published checksum.
-      # (EmbarkStudios/cargo-deny-action only fetches the x86-64 build.)
-      - name: Install cargo-deny
-        env:
-          SHA256: 7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
-          VERSION: 0.22.3
-        run: |
-          name="cargo-deny-$VERSION-aarch64-unknown-linux-musl"
-          curl -fsSL -o deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
-          echo "$SHA256  deny.tar.gz" | sha256sum --check --strict
-          tar -xzf deny.tar.gz --strip-components=1 -C "$HOME/.cargo/bin" "$name/cargo-deny"
-          rm deny.tar.gz
+      # The official cargo-deny build, checked against the checksum this
+      # version of the action carries. Not the pre-commit hook: that compiles
+      # cargo-deny from source, without its lockfile.
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-deny
 
+      # The same arguments as the hook contributors run before a push.
       - name: Rust dependencies (advisories, licences, sources)
-        run: cargo deny --locked check
+        run: cargo deny --all-features --locked check
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # No cache: this job installs nothing, so there would be no store to save.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.24.0
+          node-version: 26
 
       - name: JavaScript dependencies
         run: pnpm audit --audit-level moderate
 
   # One platform: Linux on ARM, where runners are plentiful (macOS runners are
   # scarce). The macOS build, keychain and tray code included, is compiled by
-  # every release; nothing builds for Windows until it is released there.
-  check:
-    name: Check
+  # every release; nothing builds for Windows until it is released there. The
+  # frontend and Rust checks run side by side.
+  frontend:
+    name: Frontend
     if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The pnpm version comes from "devEngines" in package.json: any pnpm 11.
+      # pnpm then runs scripts with the Node 26 release the lockfile names.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: pnpm
+          node-version: 26
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Format and lint
+        run: pnpm lint
+
+      - name: Type check
+        run: pnpm check
+
+      - name: Unit tests
+        run: pnpm test:frontend
+
+      # The browser is cached per Playwright version.
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(jq -r .version frontend/node_modules/@playwright/test/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+          path: ~/.cache/ms-playwright
+
+      # Playwright's system packages are installed only if Chromium lacks a
+      # shared library. Where the runner image has them all, what is left of
+      # --with-deps is fonts for scripts the tests do not use, which took
+      # minutes to download from Ubuntu's mirror.
+      - name: Install the browser
+        run: |
+          pnpm --filter frontend exec playwright install chromium
+          missing=$(find ~/.cache/ms-playwright -type f \( -name chrome -o -name headless_shell -o -name chrome-headless-shell \) \
+            -exec ldd {} + | grep "not found" || true)
+          if [[ -n $missing ]]; then
+            echo "Chromium lacks shared libraries; installing Playwright's system packages:"
+            echo "$missing"
+            pnpm --filter frontend exec playwright install-deps chromium
+          fi
+
+      - name: Browser tests
+        run: pnpm test:ui
+
+  rust:
+    name: Rust
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-26.04-arm
+    env:
+      # What Tauri needs to build on Linux.
+      LINUX_PACKAGES: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Ubuntu's mirror serves packages at a few hundred kB/s, so the
+      # downloaded packages and package lists are kept in a cache, one per
+      # runner image and package list. After an image update the newest older
+      # cache is the start, so only what changed is downloaded. Only main saves
+      # it, like the Rust cache.
+      - name: Linux system libraries cache key
+        id: apt-key
+        run: |
+          prefix="apt-$ImageOS-$RUNNER_ARCH-"
+          echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "key=$prefix$ImageVersion-$(sha256sum <<< "$LINUX_PACKAGES" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Linux system libraries
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.apt-key.outputs.key }}
+          path: ~/.cache/apt
+          restore-keys: ${{ steps.apt-key.outputs.prefix }}
+
+      # From the cache alone when it has everything; otherwise the lists are
+      # refreshed, what is missing is downloaded into it, and packages that are
+      # no longer current are dropped from it.
       - name: Install Linux system libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          cache="$HOME/.cache/apt"
+          archives=(-o "Dir::Cache::Archives=$cache/archives")
+          mkdir -p "$cache/archives/partial" "$cache/lists"
+          sudo cp -a "$cache/lists/." /var/lib/apt/lists/
+          # shellcheck disable=SC2086
+          if ! sudo apt-get install -y -q --no-install-recommends --no-download "${archives[@]}" $LINUX_PACKAGES; then
+            sudo apt-get update -q
+            # shellcheck disable=SC2086
+            sudo apt-get install -y -q --no-install-recommends "${archives[@]}" $LINUX_PACKAGES
+            sudo apt-get autoclean -q "${archives[@]}"
+            sudo find /var/lib/apt/lists -maxdepth 1 -type f ! -name lock -exec cp -t "$cache/lists" {} +
+          fi
+          # apt ran as root and left a lock and a partial folder only root can
+          # read; the cache is saved by the runner's own user.
+          sudo rm -rf "$cache/archives/lock" "$cache/archives/partial"
+          sudo chown -R "$(id -u):$(id -g)" "$cache"
+
+      - name: Save the Linux system libraries
+        if: github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.apt-key.outputs.key }}
+          path: ~/.cache/apt
 
       # The toolchain version comes from rust-toolchain.toml.
       - name: Install Rust
@@ -113,54 +214,28 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # The pnpm version comes from "packageManager" in package.json.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          cache: pnpm
-          node-version: 24.24.0
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Frontend format and lint
-        run: pnpm lint
-
-      - name: Frontend type check
-        run: pnpm check
-
-      - name: Frontend unit tests
-        run: pnpm test:frontend
-
-      # The browser is cached per Playwright version; its system libraries are
-      # installed every time, as they live outside the cache.
-      - name: Playwright version
-        id: playwright
-        run: echo "version=$(jq -r .version frontend/node_modules/@playwright/test/package.json)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the Playwright browser
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-          path: ~/.cache/ms-playwright
-
-      - name: Frontend browser tests
-        run: |
-          pnpm --filter frontend exec playwright install --with-deps chromium
-          pnpm test:ui
-
-      - name: Rust format
+      - name: Format
         run: cargo fmt --all --check
 
-      - name: Rust lint
+      - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Rust tests
+      - name: Tests
         run: cargo test --workspace
 
       # The tests regenerate the bindings; a difference means they were not committed.
       - name: Bindings are up to date
         run: git diff --exit-code -- frontend/src/lib/bindings.ts
+
+      # The build runs the frontend's build too.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: pnpm
+          node-version: 26
+
+      - run: pnpm install --frozen-lockfile
 
       - name: Build the app
         run: pnpm tauri build --debug --no-bundle

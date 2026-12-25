@@ -41,9 +41,19 @@ repos:
     repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
 
-  # Secrets.
+  # Secrets: what is staged, before each commit; and every commit in the
+  # history, in CI or by hand:
+  #   pre-commit run gitleaks-history --all-files --hook-stage manual
   - hooks:
       - id: gitleaks
+      - alias: gitleaks-history
+        always_run: true
+        entry: gitleaks git --no-banner --redact --verbose
+        id: gitleaks
+        name: gitleaks (every commit in the history)
+        pass_filenames: false
+        stages:
+          - manual
     repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.0
 
@@ -150,14 +160,18 @@ repos:
           - pre-push
     repo: local
 
-  # Before a push: advisories, licences and sources of the Rust dependencies.
-  # The hook builds cargo-deny itself the first time, with the Rust version of
-  # rust-toolchain.toml (keep the two in step) rather than the default one.
+  # Before a push, and in CI: advisories, licenses and sources of the Rust
+  # dependencies. The hook builds cargo-deny the first time with the default
+  # (stable) toolchain, which must be recent; it then reads the workspace with
+  # the one in rust-toolchain.toml.
   - hooks:
       - always_run: true
+        args:
+          - --all-features
+          - --locked
+          - check
         id: cargo-deny
-        language_version: 1.100.1
-        name: cargo deny (advisories, licences, sources)
+        name: cargo deny (advisories, licenses, sources)
         stages:
           - pre-push
     repo: https://github.com/EmbarkStudios/cargo-deny

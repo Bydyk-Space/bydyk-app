@@ -6,24 +6,29 @@ Homebrew cask. For maintainers with push access to `Bydyk-Space/bydyk-app`.
 ## What a release is
 
 Pushing a tag `vX.Y.Z` runs [`.github/workflows/release.yml`](../.github/workflows/release.yml),
-which publishes a GitHub release with five files:
+which publishes a GitHub release with six files:
 
-| File                             | Used by                                                               |
-| -------------------------------- | --------------------------------------------------------------------- |
-| `Bydyk_X.Y.Z_aarch64.dmg`        | People downloading by hand, and the Homebrew cask                     |
-| `Bydyk_X.Y.Z_aarch64.app.tar.gz` | The app's updater: the new app, signed with the updater key           |
-| `latest.json`                    | The app's updater: the newest version and where to get it             |
-| `Bydyk_X.Y.Z_aarch64.cdx.json`   | Anyone checking what the app is made of: the SBOM                     |
-| `Bydyk_X.Y.Z_SHA256.txt`         | Anyone checking a download: `shasum -a 256 -c Bydyk_X.Y.Z_SHA256.txt` |
+| File                                | Used by                                                               |
+| ----------------------------------- | --------------------------------------------------------------------- |
+| `Bydyk_X.Y.Z_aarch64.dmg`           | People downloading by hand, and the Homebrew cask                     |
+| `Bydyk_X.Y.Z_aarch64.app.tar.gz`    | The app's updater: the new app, signed with the updater key           |
+| `latest.json`                       | The app's updater: the newest version and where to get it             |
+| `Bydyk_X.Y.Z_aarch64_rust.cdx.json` | Anyone checking what the app is made of: the SBOM of its Rust crates  |
+| `Bydyk_X.Y.Z_frontend.cdx.json`     | The same, for the npm packages in its window                          |
+| `Bydyk_X.Y.Z_SHA256.txt`            | Anyone checking a download: `shasum -a 256 -c Bydyk_X.Y.Z_SHA256.txt` |
 
-The SBOM is one CycloneDX 1.7 file with two parts: the Rust crates compiled into the app (without
-build or dev dependencies, from `cargo-cyclonedx`) and the npm packages bundled into its window.
-Those are the frontend's `dependencies`, so a package that ends up in the built app belongs there,
-not in `devDependencies`; `pnpm sbom --prod` lists them with what they depend on, and
-`frontend/scripts/sbom-without-peers.mjs` then drops peer dependencies such as Vite, which only build
-the app. `Bydyk_X.Y.Z_SHA256.txt` covers the `.dmg`, the update archive and the SBOM.
+The two SBOMs are CycloneDX 1.7. One lists the Rust crates compiled into the app, for its target
+and without build or dev dependencies, from `cargo-cyclonedx`. The other lists the npm packages
+bundled into its window. Those are the frontend's `dependencies`, so a package that ends up in the
+built app belongs there, not in `devDependencies`; `pnpm sbom --prod` lists them with what they
+depend on. It also lists the peer dependencies they name, such as Vite for SvelteKit, though those
+only build the app and do not ship in it. `Bydyk_X.Y.Z_SHA256.txt` covers the `.dmg`, the update
+archive and both SBOMs.
 
-It then points the cask in [Bydyk-Space/homebrew-tap](https://github.com/Bydyk-Space/homebrew-tap) at
+cargo-cyclonedx is installed by `taiki-e/install-action`, which checks the download against the
+checksum that version of the action carries; Dependabot's updates of the action bring newer builds.
+
+The release workflow then points the cask in [Bydyk-Space/homebrew-tap](https://github.com/Bydyk-Space/homebrew-tap) at
 the new `.dmg`. Only macOS on Apple silicon is built so far.
 
 ## Database migrations
@@ -63,7 +68,8 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
 4. **Watch the run** under Actions › Release. It has two jobs:
    - **Build and publish:** checks that the tag matches the version, builds the app, checks the
      app's code signature and that no build machine paths are in the binary, verifies the update
-     archive's signature against the public key in `tauri.conf.json`, writes `latest.json`, creates
+     archive's signature with `backend/tools` the way the app's updater will (against the public
+     key in `tauri.conf.json`, and for the version being released), writes `latest.json`, creates
      the release as a draft with all three files and then publishes it.
    - **Update the Homebrew cask:** writes the new version and the `.dmg`'s checksum into
      `Casks/bydyk.rb` and commits it to the tap as `bydyk-bot`.

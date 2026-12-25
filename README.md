@@ -17,6 +17,7 @@ backend/
     src/         vault.rs is the entry point; changes.rs is the only write path for synced data;
                  ics.rs reads calendar feeds and is the only user of the calcard library
   app/           The Tauri shell: window, OS keychain, commands. Builds the `bydyk` executable.
+  tools/         Release tooling, not shipped: verify-update checks an update's signature.
 frontend/        Svelte user interface. Renders and collects input only.
   src/lib/bindings.ts     Generated from the Rust commands. Do not edit.
   src/lib/components/     Bydyk's own screens and controls
@@ -38,8 +39,10 @@ Two rules keep the split honest:
 ## Develop
 
 You need [Rust](https://rustup.rs) (the version is pinned in `rust-toolchain.toml` and installed
-automatically), Node 24, [pnpm](https://pnpm.io) and the
-[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system.
+automatically), [pnpm](https://pnpm.io) 11 and the
+[Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system. pnpm downloads the
+Node 26 release named in the lockfile and runs every script with it (`devEngines` in
+`package.json`).
 
 ```sh
 pnpm install
@@ -95,7 +98,8 @@ pre-commit install
   the files you changed run. actionlint also checks the workflows' scripts if
   [ShellCheck](https://www.shellcheck.net) is installed.
 - **On push:** the Rust tests, the frontend unit tests, a check that the generated bindings are
-  committed, and `cargo deny check`. The hook builds cargo-deny itself on its first run.
+  committed, and `cargo deny check`. The hook builds cargo-deny itself on its first run, with your
+  default Rust toolchain; if that is old, `rustup update stable` first.
 
 CI runs the same checks on Linux (ARM), plus a weekly dependency audit; macOS is built by each
 release.

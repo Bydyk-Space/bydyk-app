@@ -1,0 +1,16 @@
+[package]
+name = "tools"
+description = "Bydyk's release tooling: checks a release makes before it publishes."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+# The same crates, at the same versions, as tauri-plugin-updater uses to check
+# an update, so a release is checked the way installed copies will check it.
+[dependencies]
+base64 = "0.23.1"
+minisign-verify = "0.3.2"
