@@ -19,11 +19,13 @@
 
   let addingSpace = $state(false);
   let showingSettings = $state(false);
+  let settingsTab = $state("general");
 
-  // "Check for Updates…" in the macOS app menu opens Settings, whose first
-  // tab shows the updates, and looks for a new version at once.
+  // "Check for Updates…" in the macOS app menu opens Settings on its Updates
+  // tab and looks for a new version at once.
   $effect(() => {
     const listening = events.showUpdates.listen(() => {
+      settingsTab = "updates";
       showingSettings = true;
       app.checkForUpdate().catch((error) => app.fail(error));
     });
@@ -124,7 +126,10 @@
       size="icon-xs"
       aria-label="Settings"
       title="Settings"
-      onclick={() => (showingSettings = true)}
+      onclick={() => {
+        settingsTab = "general";
+        showingSettings = true;
+      }}
     >
       <SettingsIcon />
     </Button>
@@ -224,4 +229,4 @@
 </nav>
 
 <SpaceDialog bind:open={addingSpace} oncreated={onnavigate} />
-<SettingsDialog bind:open={showingSettings} />
+<SettingsDialog bind:open={showingSettings} startTab={settingsTab} />

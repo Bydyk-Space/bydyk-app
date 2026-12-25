@@ -14,19 +14,21 @@
   import * as Tabs from "./ui/tabs/index.ts";
   import ZoneField from "./ZoneField.svelte";
 
-  // App settings. Open it by setting `open`.
-  let { open = $bindable(false) }: { open: boolean } = $props();
+  // App settings. Open it by setting `open`; it opens on `startTab`.
+  let { open = $bindable(false), startTab = "general" }: { open: boolean; startTab?: string } =
+    $props();
 
-  const tabs = [
+  // Updates are not offered in a development build, which never updates itself.
+  let tabs = $derived([
     { value: "general", label: "General" },
     { value: "datetime", label: "Date & time" },
     { value: "reminders", label: "Reminders" },
     { value: "backups", label: "Backups" },
-  ];
-  // It opens on the first tab each time.
+    ...(app.update ? [{ value: "updates", label: "Updates" }] : []),
+  ]);
   let tab = $state("general");
   $effect(() => {
-    if (open) tab = "general";
+    if (open) tab = startTab;
   });
 
   const themes: { value: Theme; label: string }[] = [
@@ -193,8 +195,13 @@
          jump when another is picked. -->
     <Tabs.Root bind:value={tab} class="min-h-[32rem] min-w-0 gap-5">
       <Tabs.List class="w-full" aria-label="Settings sections">
+        <!-- In a narrow window each tab is as wide as its label needs, since
+             five equal ones would not hold the longer labels. -->
         {#each tabs as each (each.value)}
-          <Tabs.Trigger class="min-w-0 max-sm:px-1 max-sm:text-xs" value={each.value}>
+          <Tabs.Trigger
+            class="min-w-0 max-sm:flex-auto max-sm:px-1 max-sm:text-[11px]"
+            value={each.value}
+          >
             {each.label}
           </Tabs.Trigger>
         {/each}
@@ -222,53 +229,6 @@
           />
           <p class="hint">Everything in the window grows or shrinks with the text.</p>
         </div>
-
-        <!-- Not offered in a development build, which never updates itself. -->
-        {#if app.update}
-          <div class="grid gap-3">
-            <span class="field-label">Updates</span>
-            <p class="text-sm" aria-live="polite">
-              This is Bydyk {app.update.current}.
-              {#if app.update.available}
-                Version {app.update.available} is available.
-              {:else if app.update.checked}
-                It is up to date.
-              {/if}
-            </p>
-            {#if app.update.error}
-              <p class="error-note">{app.update.error}</p>
-            {/if}
-            <div class="flex flex-wrap items-center gap-2">
-              {#if app.update.available}
-                <Button size="sm" disabled={app.updating} onclick={installUpdate}>
-                  {app.updating ? "Updating…" : "Update and restart"}
-                </Button>
-              {/if}
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={app.checkingForUpdate || app.updating}
-                onclick={checkForUpdate}
-              >
-                {app.checkingForUpdate ? "Checking…" : "Check now"}
-              </Button>
-            </div>
-            <label class="flex items-start gap-2 text-sm">
-              <Checkbox
-                class="mt-0.5"
-                checked={app.settings.checkUpdates}
-                onCheckedChange={chooseCheckUpdates}
-              />
-              <span>
-                Look for new versions automatically
-                <span class="hint block">
-                  When Bydyk starts and once a day, it asks GitHub whether there is a newer release.
-                  Nothing about you or your data is sent. Updating is always your choice.
-                </span>
-              </span>
-            </label>
-          </div>
-        {/if}
       </Tabs.Content>
 
       <Tabs.Content class="grid min-w-0 content-start gap-5" value="datetime">
@@ -421,6 +381,53 @@
           </div>
         </div>
       </Tabs.Content>
+
+      {#if app.update}
+        <Tabs.Content class="grid min-w-0 content-start gap-5" value="updates">
+          <div class="grid gap-3">
+            <p class="text-sm" aria-live="polite">
+              This is Bydyk {app.update.current}.
+              {#if app.update.available}
+                Version {app.update.available} is available.
+              {:else if app.update.checked}
+                It is up to date.
+              {/if}
+            </p>
+            {#if app.update.error}
+              <p class="error-note">{app.update.error}</p>
+            {/if}
+            <div class="flex flex-wrap items-center gap-2">
+              {#if app.update.available}
+                <Button size="sm" disabled={app.updating} onclick={installUpdate}>
+                  {app.updating ? "Updating…" : "Update and restart"}
+                </Button>
+              {/if}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={app.checkingForUpdate || app.updating}
+                onclick={checkForUpdate}
+              >
+                {app.checkingForUpdate ? "Checking…" : "Check now"}
+              </Button>
+            </div>
+            <label class="flex items-start gap-2 text-sm">
+              <Checkbox
+                class="mt-0.5"
+                checked={app.settings.checkUpdates}
+                onCheckedChange={chooseCheckUpdates}
+              />
+              <span>
+                Look for new versions automatically
+                <span class="hint block">
+                  When Bydyk starts and once a day, it asks GitHub whether there is a newer release.
+                  Nothing about you or your data is sent. Updating is always your choice.
+                </span>
+              </span>
+            </label>
+          </div>
+        </Tabs.Content>
+      {/if}
     </Tabs.Root>
 
     <Dialog.Footer>

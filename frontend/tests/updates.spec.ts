@@ -23,6 +23,13 @@ async function openSettings(page: Page) {
   return page.getByRole("dialog");
 }
 
+/** Settings, on its Updates tab. */
+async function openUpdates(page: Page) {
+  const settings = await openSettings(page);
+  await settings.getByRole("tab", { name: "Updates" }).click();
+  return settings;
+}
+
 test("a new version is offered at the foot of the sidebar, and a failed update says why", async ({
   page,
 }) => {
@@ -43,7 +50,7 @@ test("Settings tells the version, finds none newer and lets automatic checks be 
   await open(page, upToDate);
   await expect(notice(page)).toHaveCount(0);
 
-  const settings = await openSettings(page);
+  const settings = await openUpdates(page);
   await expect(settings).toContainText("This is Bydyk 0.1.0. It is up to date.");
   await settings.getByRole("button", { name: "Check now" }).click();
   await expect(settings).toContainText("It is up to date.");
@@ -56,7 +63,7 @@ test("Settings tells the version, finds none newer and lets automatic checks be 
   expect(problems).toEqual([]);
 });
 
-test("Check for Updates in the app menu opens Settings and looks for a new version", async ({
+test("Check for Updates in the app menu opens Settings on Updates and looks for a new version", async ({
   page,
 }) => {
   const problems = problemsOf(page);
@@ -65,6 +72,10 @@ test("Check for Updates in the app menu opens Settings and looks for a new versi
 
   await emitFromBackend(page, "show-updates");
   const settings = page.getByRole("dialog");
+  await expect(settings.getByRole("tab", { name: "Updates" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   // "Up to date" is only said once a check has been made.
   await expect(settings).toContainText("This is Bydyk 0.1.0. It is up to date.");
   expect(problems).toEqual([]);
@@ -72,7 +83,7 @@ test("Check for Updates in the app menu opens Settings and looks for a new versi
 
 test("Settings offers the new version too", async ({ page }) => {
   await open(page, newer);
-  const settings = await openSettings(page);
+  const settings = await openUpdates(page);
   await expect(settings).toContainText("This is Bydyk 0.1.0. Version 0.2.0 is available.");
   await expect(settings.getByRole("button", { name: "Update and restart" })).toBeVisible();
 });
@@ -83,6 +94,6 @@ test("a development build offers no updating", async ({ page }) => {
   await expect(notice(page)).toHaveCount(0);
   const settings = await openSettings(page);
   await expect(settings.getByText("Theme", { exact: true })).toBeVisible();
-  await expect(settings.getByText("Updates", { exact: true })).toHaveCount(0);
+  await expect(settings.getByRole("tab", { name: "Updates" })).toHaveCount(0);
   expect(problems).toEqual([]);
 });
