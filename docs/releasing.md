@@ -102,7 +102,11 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
 
 ## Secrets and settings
 
-In `BydykSpace/bydyk-app` › Settings › Secrets and variables › Actions:
+The secrets belong to the `release` environment (`BydykSpace/bydyk-app` › Settings › Environments),
+which only runs on `vX.Y.Z` tags, so no workflow on a branch can read them; set one with
+`gh secret set NAME --env release --repo BydykSpace/bydyk-app`. The "release tags" ruleset lets only
+administrators create, move or delete `v*` tags. The variable is in Settings › Secrets and variables
+› Actions:
 
 | Name                                 | Kind     | What it is                                                                    |
 | ------------------------------------ | -------- | ----------------------------------------------------------------------------- |
@@ -135,7 +139,7 @@ Changing the key takes two releases, because installed copies trust only the old
 
 On the app's settings page (organization settings › Developer settings › GitHub Apps ›
 bydyk-bot), generate a new private key, store it with
-`gh secret set TAP_APP_PRIVATE_KEY --repo BydykSpace/bydyk-app < new-key.pem`, delete the old key
+`gh secret set TAP_APP_PRIVATE_KEY --env release --repo BydykSpace/bydyk-app < new-key.pem`, delete the old key
 there, and delete the downloaded `.pem`.
 
 ### Apple signing (not set up yet)
