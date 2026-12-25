@@ -1,7 +1,7 @@
 # Releasing Bydyk
 
 How a version of Bydyk gets from `main` to users: the GitHub release, the app's own updater and the
-Homebrew cask. For maintainers with push access to `Bydyk-Space/bydyk-app`.
+Homebrew cask. For maintainers with push access to `BydykSpace/bydyk-app`.
 
 ## What a release is
 
@@ -28,7 +28,7 @@ archive and both SBOMs.
 cargo-cyclonedx is installed by `taiki-e/install-action`, which checks the download against the
 checksum that version of the action carries; Dependabot's updates of the action bring newer builds.
 
-The release workflow then points the cask in [Bydyk-Space/homebrew-tap](https://github.com/Bydyk-Space/homebrew-tap) at
+The release workflow then points the cask in [BydykSpace/homebrew-tap](https://github.com/BydykSpace/homebrew-tap) at
 the new `.dmg`. Only macOS on Apple silicon is built so far.
 
 ## Database migrations
@@ -83,10 +83,10 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
 - The updater sees it:
 
   ```sh
-  curl -sL https://github.com/Bydyk-Space/bydyk-app/releases/latest/download/latest.json | jq .version
+  curl -sL https://github.com/BydykSpace/bydyk-app/releases/latest/download/latest.json | jq .version
   ```
 
-- Homebrew sees it: `brew update && brew info --cask bydyk-space/tap/bydyk`.
+- Homebrew sees it: `brew update && brew info --cask bydykspace/tap/bydyk`.
 - In an installed older version, Settings › General › Updates › Check now (or, on macOS, Bydyk ›
   Check for Updates… in the menu bar) offers the new version, and Update and restart brings it up
   running the new version.
@@ -102,14 +102,14 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
 
 ## Secrets and settings
 
-In `Bydyk-Space/bydyk-app` › Settings › Secrets and variables › Actions:
+In `BydykSpace/bydyk-app` › Settings › Secrets and variables › Actions:
 
-| Name                                 | Kind     | What it is                                                                     |
-| ------------------------------------ | -------- | ------------------------------------------------------------------------------ |
-| `TAURI_SIGNING_PRIVATE_KEY`          | Secret   | Private key that signs update archives                                         |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Secret   | Its password                                                                   |
-| `TAP_APP_ID`                         | Variable | ID of the `bydyk-bot` GitHub App                                               |
-| `TAP_APP_PRIVATE_KEY`                | Secret   | Private key of `bydyk-bot`, which may write to `Bydyk-Space/homebrew-tap` only |
+| Name                                 | Kind     | What it is                                                                    |
+| ------------------------------------ | -------- | ----------------------------------------------------------------------------- |
+| `TAURI_SIGNING_PRIVATE_KEY`          | Secret   | Private key that signs update archives                                        |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Secret   | Its password                                                                  |
+| `TAP_APP_CLIENT_ID`                  | Variable | Client ID of the `bydyk-bot` GitHub App (on the app's settings page)          |
+| `TAP_APP_PRIVATE_KEY`                | Secret   | Private key of `bydyk-bot`, which may write to `BydykSpace/homebrew-tap` only |
 
 `bydyk-bot` is a GitHub App of the organization, installed on `homebrew-tap` alone with Contents:
 read and write. The organization has deploy keys turned off, which is why the tap is not reached
@@ -135,7 +135,7 @@ Changing the key takes two releases, because installed copies trust only the old
 
 On the app's settings page (organization settings › Developer settings › GitHub Apps ›
 bydyk-bot), generate a new private key, store it with
-`gh secret set TAP_APP_PRIVATE_KEY --repo Bydyk-Space/bydyk-app < new-key.pem`, delete the old key
+`gh secret set TAP_APP_PRIVATE_KEY --repo BydykSpace/bydyk-app < new-key.pem`, delete the old key
 there, and delete the downloaded `.pem`.
 
 ### Apple signing (not set up yet)

@@ -145,7 +145,7 @@ To start again from a clean first run, delete the `dev` folder:
 
 Pushing a tag `vX.Y.Z` builds the macOS app and publishes it as a GitHub release, with the files
 the app's own updater reads, and updates the Homebrew cask in
-[Bydyk-Space/homebrew-tap](https://github.com/Bydyk-Space/homebrew-tap). Release builds look for a new
+[BydykSpace/homebrew-tap](https://github.com/BydykSpace/homebrew-tap). Release builds look for a new
 version at launch and once a day unless turned off in Settings, and install one only when the user
 asks; they accept only updates signed with the project's updater key. Debug builds never update
 themselves.

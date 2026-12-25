@@ -3,7 +3,7 @@ name: Release
 # Pushing a tag such as v0.2.0 builds the macOS app and publishes it as a
 # GitHub release: the .dmg, the files the app's own updater reads (latest.json
 # and a signed archive), two SBOMs and a file of SHA-256 checksums. It then
-# points the Homebrew cask (Bydyk-Space/homebrew-tap) at the new .dmg. The tag
+# points the Homebrew cask (BydykSpace/homebrew-tap) at the new .dmg. The tag
 # must match "version" in backend/app/tauri.conf.json; `just release` takes
 # care of both.
 
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   macos:
-    name: Build and publish (macOS, Apple silicon)
+    name: Build and publish
     runs-on: blacksmith-6vcpu-macos-27
     permissions:
       contents: write
@@ -177,21 +177,23 @@ jobs:
     needs: macos
     runs-on: ubuntu-26.04-arm
     steps:
-      # A GitHub App of the org, installed on Bydyk-Space/homebrew-tap only with
-      # Contents: read and write. Its ID is the TAP_APP_ID variable and its
-      # private key the TAP_APP_PRIVATE_KEY secret; the token lasts an hour.
+      # A GitHub App of the org, installed on its homebrew-tap repository only,
+      # with Contents: read and write. Its client ID is the TAP_APP_CLIENT_ID
+      # variable and its private key the TAP_APP_PRIVATE_KEY secret; the token
+      # lasts an hour. The owner is read from this repository, so renaming the
+      # organization does not break it.
       - name: Token for the tap
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ vars.TAP_APP_ID }}
-          owner: Bydyk-Space
+          client-id: ${{ vars.TAP_APP_CLIENT_ID }}
+          owner: ${{ github.repository_owner }}
           private-key: ${{ secrets.TAP_APP_PRIVATE_KEY }}
           repositories: homebrew-tap
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Bydyk-Space/homebrew-tap
+          repository: ${{ github.repository_owner }}/homebrew-tap
           token: ${{ steps.token.outputs.token }}
 
       - name: Point the cask at the new release
