@@ -1,23 +1,21 @@
-# Weekly dependency update pull requests. Minor and patch updates arrive as one
-# pull request per ecosystem; major updates arrive separately.
+# Weekly dependency update pull requests: one per ecosystem, with every
+# update in it, major ones included.
 version: 2
 updates:
   - directory: /
     groups:
-      rust-minor:
-        update-types:
-          - minor
-          - patch
+      rust:
+        patterns:
+          - "*"
     package-ecosystem: cargo
     schedule:
       interval: weekly
 
   - directory: /
     groups:
-      javascript-minor:
-        update-types:
-          - minor
-          - patch
+      javascript:
+        patterns:
+          - "*"
     ignore:
       # TypeScript 7 (the Go compiler) has no JavaScript API yet, which
       # typescript-eslint and svelte-check need. Remove once both support it.
@@ -29,6 +27,10 @@ updates:
       interval: weekly
 
   - directory: /
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     package-ecosystem: github-actions
     schedule:
       interval: weekly
