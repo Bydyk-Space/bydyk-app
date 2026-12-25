@@ -1,6 +1,8 @@
 # actionlint, run by pre-commit on the workflows.
 self-hosted-runner:
-  # GitHub-hosted runners newer than actionlint's own list of labels. They
-  # are not self-hosted; this is how actionlint is told they exist.
+  # Runner labels actionlint does not know: GitHub-hosted runners newer than
+  # its own list, and Blacksmith runners. This is how actionlint is told
+  # they exist.
   labels:
     - ubuntu-26.04-arm
+    - blacksmith-6vcpu-macos-27
