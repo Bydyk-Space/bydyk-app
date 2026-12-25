@@ -6,114 +6,159 @@
 # Run everything by hand:
 #   pre-commit run --all-files
 #   pre-commit run --all-files --hook-stage pre-push
+#
+# Repositories and hooks run in the order listed, so formatters come before
+# the linters that read their output.
 
-minimum_pre_commit_version: "3.2.0"
-default_install_hook_types: [pre-commit, pre-push]
-default_stages: [pre-commit]
-
+default_install_hook_types:
+  - pre-commit
+  - pre-push
+default_stages:
+  - pre-commit
 # Generated files are checked by the tools that produce them.
 exclude: ^(frontend/src/lib/bindings\.ts|pnpm-lock\.yaml|Cargo\.lock)$
+minimum_pre_commit_version: "3.2.0"
 
 repos:
-  # --- Basic hygiene for every file ---------------------------------------
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
-    hooks:
-      - id: trailing-whitespace
-        args: [--markdown-linebreak-ext=md]
+  # Basic hygiene for every file.
+  - hooks:
+      - args:
+          - --markdown-linebreak-ext=md
+        id: trailing-whitespace
       - id: end-of-file-fixer
-      - id: mixed-line-ending
-        args: [--fix=lf]
+      - args:
+          - --fix=lf
+        id: mixed-line-ending
       - id: check-merge-conflict
       - id: check-case-conflict
       - id: check-json
       - id: check-toml
       - id: check-yaml
-      - id: check-added-large-files
-        args: [--maxkb=500]
+      - args:
+          - --maxkb=500
+        id: check-added-large-files
       - id: detect-private-key
+    repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
 
-  # --- Secrets ---------------------------------------------------------------
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.0
-    hooks:
+  # Secrets.
+  - hooks:
       - id: gitleaks
+    repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
 
-  # --- Spelling in code, comments and docs --------------------------------
-  - repo: https://github.com/crate-ci/typos
-    rev: v1.53.0
-    hooks:
-      - id: typos
-        # Report only; the hook's default rewrites files.
-        args: [--force-exclude]
+  # GitHub workflows and config.
+  - hooks:
+      - args:
+          - --config-file=.github/yamllint.yaml
+          - --strict
+        files: ^\.github/
+        id: yamllint
+    repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
 
-  # --- Project tools, run from the local toolchain --------------------------
-  - repo: local
-    hooks:
-      - id: prettier
-        name: prettier (format frontend, docs and config)
-        entry: pnpm exec prettier --write --ignore-unknown
-        language: system
-        types_or: [svelte, ts, javascript, json, css, html, markdown, yaml]
+  - hooks:
+      # Uses shellcheck on the workflows' scripts when it is installed.
+      - id: actionlint
+    repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
 
-      - id: eslint
-        name: eslint (frontend)
-        entry: pnpm --filter frontend lint
-        language: system
-        files: ^frontend/
-        pass_filenames: false
-
-      - id: svelte-check
-        name: svelte-check (frontend types)
-        entry: pnpm --filter frontend check
-        language: system
-        files: ^frontend/
-        pass_filenames: false
-
-      - id: cargo-fmt
-        name: cargo fmt
-        entry: cargo fmt --all
-        language: system
-        types: [rust]
-        pass_filenames: false
-
-      - id: cargo-clippy
-        name: cargo clippy (warnings are errors)
-        entry: cargo clippy --workspace --all-targets -- -D warnings
-        language: system
+  # Rust formatting and lints, with the local toolchain. fmt formats the
+  # files that changed; clippy checks the whole workspace.
+  - hooks:
+      - id: fmt
+      - args:
+          - --workspace
+          - --all-targets
+          - --
+          - -D
+          - warnings
         files: (\.rs|Cargo\.toml|Cargo\.lock|clippy\.toml)$
+        id: clippy
+        name: cargo clippy (warnings are errors)
+        types:
+          - file
+    repo: https://github.com/backplane/pre-commit-rust-hooks
+    rev: v1.2.1
+
+  # Spelling in code, comments and docs.
+  - hooks:
+      # Report only; the hook's default rewrites files.
+      - args:
+          - --force-exclude
+        id: typos
+    repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+
+  # Project tools, run from the local toolchain.
+  - hooks:
+      - entry: pnpm exec prettier --write --ignore-unknown
+        id: prettier
+        language: system
+        name: prettier (format frontend, docs and config)
+        types_or:
+          - css
+          - html
+          - javascript
+          - json
+          - markdown
+          - svelte
+          - ts
+          - yaml
+
+      - entry: pnpm --filter frontend lint
+        files: ^frontend/
+        id: eslint
+        language: system
+        name: eslint (frontend)
+        pass_filenames: false
+
+      - entry: pnpm --filter frontend check
+        files: ^frontend/
+        id: svelte-check
+        language: system
+        name: svelte-check (frontend types)
         pass_filenames: false
 
       # Before a push: the slower checks.
-      - id: cargo-test
-        name: cargo test
+      - always_run: true
         entry: cargo test --workspace
+        id: cargo-test
         language: system
-        stages: [pre-push]
-        always_run: true
+        name: cargo test
         pass_filenames: false
+        stages:
+          - pre-push
 
-      - id: frontend-tests
-        name: frontend unit tests (vitest)
+      - always_run: true
         entry: pnpm --filter frontend test
+        id: frontend-tests
         language: system
-        stages: [pre-push]
-        always_run: true
+        name: frontend unit tests (vitest)
         pass_filenames: false
+        stages:
+          - pre-push
 
-      - id: bindings-up-to-date
-        name: TypeScript bindings match the Rust commands
-        # The tests above regenerate the file; any difference was not committed.
+      # The tests above regenerate the file; any difference was not committed.
+      - always_run: true
         entry: git diff --exit-code -- frontend/src/lib/bindings.ts
+        id: bindings-up-to-date
         language: system
-        stages: [pre-push]
-        always_run: true
+        name: TypeScript bindings match the Rust commands
         pass_filenames: false
+        stages:
+          - pre-push
+    repo: local
 
-      - id: cargo-deny
+  # Before a push: advisories, licences and sources of the Rust dependencies.
+  # The hook builds cargo-deny itself the first time, with the Rust version of
+  # rust-toolchain.toml (keep the two in step) rather than the default one.
+  - hooks:
+      - always_run: true
+        id: cargo-deny
+        language_version: 1.100.1
         name: cargo deny (advisories, licences, sources)
-        entry: cargo deny check
-        language: system
-        stages: [pre-push]
-        always_run: true
-        pass_filenames: false
+        stages:
+          - pre-push
+    repo: https://github.com/EmbarkStudios/cargo-deny
+    rev: 0.22.3

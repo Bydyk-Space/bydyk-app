@@ -42,7 +42,7 @@ const quoted = (text: string) => `“${text}”`;
 const counted = (count: number, one: string, many: string) =>
   count === 1 ? `its ${one}` : `its ${count} ${many}`;
 
-// ------------------------------------------------------------------- tasks
+// Tasks.
 
 export function addTask(task: NewTask) {
   return change(async () => {
@@ -104,7 +104,7 @@ export function moveTask(id: string, before: string | null) {
   });
 }
 
-// ------------------------------------------------------------------ events
+// Events.
 
 export function addEvent(event: NewEvent) {
   return change(async () => {
@@ -140,7 +140,7 @@ export function setConferenceStatus(id: string, status: ConferenceStatus) {
   });
 }
 
-// ------------------------------------------------------------------- feeds
+// Feeds.
 
 /** Subscribes to a calendar feed and fetches it. Resolves to the feed, or null if it was refused. */
 export async function addFeed(feed: NewFeed): Promise<Feed | null> {
@@ -178,7 +178,7 @@ export function refreshFeeds(id: string | null = null) {
   });
 }
 
-// ------------------------------------------------------------------ spaces
+// Spaces.
 
 /** Resolves to the new space's id, or null if it could not be created. */
 export async function createSpace(name: string, icon: Icon): Promise<string | null> {
@@ -233,7 +233,7 @@ export function setSpaceVisible(id: string, visible: boolean) {
   });
 }
 
-// -------------------------------------------------------------------- tags
+// Tags.
 
 /** Adds a tag to a space, in the first color no tag has. */
 export function addTag(spaceId: string, name: string) {

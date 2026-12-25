@@ -347,7 +347,7 @@ pub(crate) struct Seen {
     pub(crate) place: Placement,
 }
 
-// ---------------------------------------------------------------- reading
+// Reading.
 
 pub fn get(conn: &Connection, id: &str, now: &Now) -> Result<Event> {
     Ok(see(load(conn, id)?, now)?.event)
@@ -553,7 +553,7 @@ pub(crate) fn is_live(conn: &Connection, id: &str) -> Result<bool> {
         .is_some())
 }
 
-// ---------------------------------------------------------------- writing
+// Writing.
 
 /// Adds an event. Returns its id.
 pub(crate) fn create(writer: &mut Writer<'_>, new: &NewEvent, now: &Now) -> Result<String> {

@@ -8,20 +8,20 @@ Homebrew cask. For maintainers with push access to `Bydyk-Space/bydyk-app`.
 Pushing a tag `vX.Y.Z` runs [`.github/workflows/release.yml`](../.github/workflows/release.yml),
 which publishes a GitHub release with five files:
 
-| File                             | Used by                                                     |
-| -------------------------------- | ----------------------------------------------------------- |
-| `Bydyk_X.Y.Z_aarch64.dmg`        | People downloading by hand, and the Homebrew cask           |
-| `Bydyk_X.Y.Z_aarch64.app.tar.gz` | The app's updater: the new app, signed with the updater key |
-| `latest.json`                    | The app's updater: the newest version and where to get it   |
-| `Bydyk_X.Y.Z_aarch64.cdx.json`   | Anyone checking what the app is made of: the SBOM           |
-| `SHA256SUMS`                     | Anyone checking a download: `shasum -a 256 -c SHA256SUMS`   |
+| File                             | Used by                                                               |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `Bydyk_X.Y.Z_aarch64.dmg`        | People downloading by hand, and the Homebrew cask                     |
+| `Bydyk_X.Y.Z_aarch64.app.tar.gz` | The app's updater: the new app, signed with the updater key           |
+| `latest.json`                    | The app's updater: the newest version and where to get it             |
+| `Bydyk_X.Y.Z_aarch64.cdx.json`   | Anyone checking what the app is made of: the SBOM                     |
+| `Bydyk_X.Y.Z_SHA256.txt`         | Anyone checking a download: `shasum -a 256 -c Bydyk_X.Y.Z_SHA256.txt` |
 
 The SBOM is one CycloneDX 1.7 file with two parts: the Rust crates compiled into the app (without
 build or dev dependencies, from `cargo-cyclonedx`) and the npm packages bundled into its window.
 Those are the frontend's `dependencies`, so a package that ends up in the built app belongs there,
 not in `devDependencies`; `pnpm sbom --prod` lists them with what they depend on, and
 `frontend/scripts/sbom-without-peers.mjs` then drops peer dependencies such as Vite, which only build
-the app. `SHA256SUMS` covers the `.dmg`, the update archive and the SBOM.
+the app. `Bydyk_X.Y.Z_SHA256.txt` covers the `.dmg`, the update archive and the SBOM.
 
 It then points the cask in [Bydyk-Space/homebrew-tap](https://github.com/Bydyk-Space/homebrew-tap) at
 the new `.dmg`. Only macOS on Apple silicon is built so far.

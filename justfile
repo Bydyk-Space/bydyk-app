@@ -64,7 +64,7 @@ format:
 
 # Audit the Rust dependencies: advisories, licences, sources.
 deny:
-    cargo deny check
+    pre-commit run cargo-deny --all-files --hook-stage pre-push
 
 # Regenerate frontend/src/lib/bindings.ts from the Rust commands.
 bindings:
@@ -103,9 +103,16 @@ release version:
         || fail "$version is older than the current version, $current"
 
     commit=$(git rev-parse HEAD)
-    ci=$(gh run list --workflow CI --commit "$commit" --limit 1 --json status,conclusion \
-        --jq '.[0] | if . == null then "not run" elif .status != "completed" then .status else .conclusion end')
-    [[ $ci == success ]] || fail "CI on ${commit:0:7} is '$ci', not 'success'; wait for it or fix it"
+    read -r ci run < <(gh run list --workflow CI --commit "$commit" --limit 1 \
+        --json status,conclusion,databaseId \
+        --jq '.[0] | if . == null then "none -" elif .status != "completed" then "\(.status) \(.databaseId)" else "\(.conclusion) \(.databaseId)" end')
+    case $ci in
+        success) ;;
+        none) fail "CI has not started on ${commit:0:7} yet; if you just pushed, wait a moment and run this again" ;;
+        queued | in_progress | pending | requested | waiting)
+            fail "CI on ${commit:0:7} is still running ('$ci'); wait for it with 'gh run watch $run --exit-status', then run this again" ;;
+        *) fail "CI on ${commit:0:7} ended in '$ci'; fix it and push before releasing" ;;
+    esac
 
     if [[ $version != "$current" ]]; then
         # Exactly one line changes in each file, or nothing is committed.

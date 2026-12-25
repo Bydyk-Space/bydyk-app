@@ -98,7 +98,7 @@ struct Candidate {
     planned: bool,
 }
 
-// ------------------------------------------------------- an item's own list
+// An item's own list.
 
 /// Checks and tidies an item's reminders: no repeats, longest first.
 pub(crate) fn clean(minutes: &[u32]) -> Result<Vec<u32>> {
@@ -139,7 +139,7 @@ pub(crate) fn decode(text: &str) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-// ---------------------------------------------------------------- reading
+// Reading.
 
 /// The reminders that have come due and were not handed out before, oldest
 /// first. Each is logged, so the next call does not return it again.
@@ -404,7 +404,7 @@ fn log(conn: &Connection, candidate: &Candidate, missed: bool) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- wording
+// Wording.
 
 fn reminder(
     conn: &Connection,
@@ -478,7 +478,7 @@ fn clock(time: Time, time_format: TimeFormat) -> String {
     }
 }
 
-// ------------------------------------------------------------------ time
+// Time.
 
 /// The moment a date and time in the user's zone stand for, in Unix
 /// milliseconds. `None` for one that cannot be placed.

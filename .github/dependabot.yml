@@ -2,23 +2,33 @@
 # pull request per ecosystem; major updates arrive separately.
 version: 2
 updates:
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
+  - directory: /
     groups:
       rust-minor:
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /
+        update-types:
+          - minor
+          - patch
+    package-ecosystem: cargo
     schedule:
       interval: weekly
+
+  - directory: /
     groups:
       javascript-minor:
-        update-types: [minor, patch]
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # TypeScript 7 (the Go compiler) has no JavaScript API yet, which
+      # typescript-eslint and svelte-check need. Remove once both support it.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+    package-ecosystem: npm
+    schedule:
+      interval: weekly
 
-  - package-ecosystem: github-actions
-    directory: /
+  - directory: /
+    package-ecosystem: github-actions
     schedule:
       interval: weekly

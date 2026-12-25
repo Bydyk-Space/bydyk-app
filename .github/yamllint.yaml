@@ -1,0 +1,19 @@
+# yamllint for the files under .github; pre-commit runs it on those only.
+# Prettier formats YAML, so the rules about layout follow what it writes.
+extends: default
+
+rules:
+  # Lists are written one item per line, never as [a, b].
+  brackets:
+    forbid: true
+  # Prettier puts one space before an inline comment.
+  comments:
+    min-spaces-from-content: 1
+  # Workflows and the Dependabot file go without "---" by convention.
+  document-start: disable
+  # Prettier keeps lines to 100 columns where it can; what runs over is a
+  # URL, an expression or a command that is clearer on one line.
+  line-length: disable
+  # GitHub's "on:" key is not a boolean.
+  truthy:
+    check-keys: false

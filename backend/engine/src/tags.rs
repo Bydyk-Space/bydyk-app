@@ -131,7 +131,7 @@ pub(crate) fn decode(ids: Option<String>) -> Vec<String> {
     ids.map_or_default(|ids| ids.split(',').map(str::to_string).collect())
 }
 
-// ---------------------------------------------------------------- reading
+// Reading.
 
 /// Every live tag, space by space, each space's in manual order.
 pub fn list(conn: &Connection) -> Result<Vec<Tag>> {
@@ -182,7 +182,7 @@ pub(crate) fn of(conn: &Connection, item_id: &str) -> Result<Vec<String>> {
     Ok(decode(statement.query_row([item_id], |row| row.get(0))?))
 }
 
-// ---------------------------------------------------------------- writing
+// Writing.
 
 /// Adds a tag at the end of its space's tags. Returns its id. Without a
 /// color it takes the first one no other tag has.
@@ -399,7 +399,7 @@ fn link(writer: &mut Writer<'_>, item_id: &str, tag_id: &str, tagged: bool) -> R
     )
 }
 
-// ---------------------------------------------------------------- helpers
+// Helpers.
 
 struct Row {
     space_id: String,

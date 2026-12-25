@@ -82,7 +82,7 @@ export function localToday(): string {
   return toDay(new Date());
 }
 
-// ----------------------------------------------------------------- weeks
+// Weeks.
 
 /** The first and last day of the week that contains `day`, for weeks that start on `first`. */
 export function weekRange(day: string, first: number): { from: string; to: string } {
@@ -101,7 +101,7 @@ export function weekdayName(day: string): string {
   return weekdayShort.format(toDate(day));
 }
 
-// ---------------------------------------------------------------- months
+// Months.
 // A month is `YYYY-MM`. The calendar shows whole weeks, so its first and last
 // days usually belong to the neighbouring months.
 
@@ -145,7 +145,7 @@ export function dayOfMonth(day: string): number {
   return Number(day.slice(8, 10));
 }
 
-// ----------------------------------------------------------------- times
+// Times.
 
 /** `HH:MM` moved by `minutes`, kept within the same day. */
 export function addMinutes(time: string, minutes: number): string {

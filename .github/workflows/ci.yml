@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   pull_request:
   schedule:
     # Mondays 06:00 UTC: catch advisories published against unchanged dependencies.
@@ -41,7 +42,7 @@ jobs:
       # skipped here because the `check` job runs them.
       - name: pre-commit
         env:
-          SKIP: prettier,eslint,svelte-check,cargo-fmt,cargo-clippy
+          SKIP: clippy,eslint,fmt,prettier,svelte-check
         run: |
           pip install pre-commit==4.7.0
           pre-commit run --all-files --show-diff-on-failure

@@ -248,7 +248,7 @@ impl Vault {
         self.fixed_now.clone().unwrap_or_else(Now::system)
     }
 
-    // ------------------------------------------------------------- spaces
+    // Spaces.
 
     pub fn spaces(&self) -> Result<Vec<Space>> {
         spaces::list(&self.opened()?.conn)
@@ -295,7 +295,7 @@ impl Vault {
         self.write(|w| spaces::restore(w, id))
     }
 
-    // --------------------------------------------------------------- tags
+    // Tags.
 
     /// Adds a tag to a space, in the given color or the first free one.
     pub fn create_tag(
@@ -336,7 +336,7 @@ impl Vault {
         settings::set_space_hidden(conn, id, !visible)
     }
 
-    // -------------------------------------------------------------- tasks
+    // Tasks.
 
     pub fn task(&self, id: &str) -> Result<Task> {
         tasks::get(&self.opened()?.conn, id, &self.now())
@@ -429,7 +429,7 @@ impl Vault {
         self.write(|w| tasks::restore(w, id))
     }
 
-    // ------------------------------------------------------------- events
+    // Events.
 
     pub fn event(&self, id: &str) -> Result<Event> {
         events::get(&self.opened()?.conn, id, &self.now())
@@ -480,7 +480,7 @@ impl Vault {
         self.write(|w| events::restore(w, id))
     }
 
-    // -------------------------------------------------------------- feeds
+    // Feeds.
 
     /// The calendar feeds subscribed to, with how their last fetch went.
     pub fn feeds(&self) -> Result<Vec<Feed>> {
@@ -533,7 +533,7 @@ impl Vault {
         Ok(())
     }
 
-    // -------------------------------------------------------------- trash
+    // Trash.
 
     pub fn trash(&self) -> Result<Trash> {
         trash::list(&self.opened()?.conn, &self.now())
@@ -546,7 +546,7 @@ impl Vault {
         self.write(|w| trash::purge_expired(w, &now))
     }
 
-    // ----------------------------------------------------------- settings
+    // Settings.
 
     pub fn settings(&self) -> Result<Settings> {
         settings::load(&self.opened()?.conn)
@@ -630,7 +630,7 @@ impl Vault {
             .unwrap_or(false)
     }
 
-    // ---------------------------------------------------------- reminders
+    // Reminders.
 
     /// The reminders that have come due since the last call, oldest first.
     /// Those marked missed came due while Bydyk was not running.
@@ -658,7 +658,7 @@ impl Vault {
         reminders::settle(&self.opened()?.conn, kind, item_id, &self.now())
     }
 
-    // ------------------------------------------------------------ backups
+    // Backups.
 
     /// Where the automatic backups are and how recent the newest is.
     pub fn backups(&self) -> Result<Backups> {

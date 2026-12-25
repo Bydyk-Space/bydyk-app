@@ -2,13 +2,15 @@ name: Release
 
 # Pushing a tag such as v0.2.0 builds the macOS app and publishes it as a
 # GitHub release: the .dmg, the files the app's own updater reads (latest.json
-# and a signed archive), an SBOM and SHA256SUMS. It then points the Homebrew
-# cask (Bydyk-Space/homebrew-tap) at the new .dmg. The tag must match "version"
-# in backend/app/tauri.conf.json; `just release` takes care of both.
+# and a signed archive), an SBOM and a file of SHA-256 checksums. It then
+# points the Homebrew cask (Bydyk-Space/homebrew-tap) at the new .dmg. The tag
+# must match "version" in backend/app/tauri.conf.json; `just release` takes
+# care of both.
 
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 concurrency:
   group: release
@@ -20,7 +22,7 @@ permissions:
 jobs:
   macos:
     name: Build and publish (macOS, Apple silicon)
-    runs-on: macos-26
+    runs-on: macos-15
     permissions:
       contents: write
     outputs:
@@ -160,16 +162,18 @@ jobs:
             exit 1
           fi
 
-      # One file to check every download against: shasum -a 256 -c SHA256SUMS
-      - name: Write SHA256SUMS
+      # One file to check every download against:
+      # shasum -a 256 -c Bydyk_X.Y.Z_SHA256.txt
+      - name: Write the SHA-256 checksums
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          sums="Bydyk_${VERSION}_SHA256.txt"
           cp "${{ steps.dmg.outputs.path }}" .
           shasum -a 256 "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.cdx.json" \
-            "Bydyk_${VERSION}_aarch64.dmg" > SHA256SUMS
-          shasum -a 256 --check --strict SHA256SUMS
-          cat SHA256SUMS
+            "Bydyk_${VERSION}_aarch64.dmg" > "$sums"
+          shasum -a 256 --check --strict "$sums"
+          cat "$sums"
 
       # Made as a draft and published once every file is there, so the
       # updater never finds a latest.json pointing at a missing archive.
@@ -181,7 +185,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Bydyk $VERSION" --generate-notes \
             "Bydyk_${VERSION}_aarch64.app.tar.gz" "Bydyk_${VERSION}_aarch64.cdx.json" \
-            "Bydyk_${VERSION}_aarch64.dmg" SHA256SUMS latest.json
+            "Bydyk_${VERSION}_aarch64.dmg" "Bydyk_${VERSION}_SHA256.txt" latest.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
   homebrew:

@@ -236,7 +236,7 @@ pub(crate) struct Seen {
     pub(crate) position: i64,
 }
 
-// ---------------------------------------------------------------- reading
+// Reading.
 
 pub fn get(conn: &Connection, id: &str, now: &Now) -> Result<Task> {
     Ok(see(load(conn, id)?, now).task)
@@ -532,7 +532,7 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     })
 }
 
-// ---------------------------------------------------------------- writing
+// Writing.
 
 /// Adds a task at the end of its space. Returns its id.
 pub(crate) fn create(writer: &mut Writer<'_>, new: &NewTask, now: &Now) -> Result<String> {

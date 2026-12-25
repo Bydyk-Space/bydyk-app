@@ -221,7 +221,7 @@ pub(crate) fn report_frontend_error(message: String) {
     log::error!("in the window: {shortened}");
 }
 
-// ------------------------------------------------------------------ spaces
+// Spaces.
 
 /// Live spaces, Home first, with their tags and their open-task and
 /// event counts.
@@ -292,7 +292,7 @@ pub(crate) fn set_space_visible(
     Ok(state.vault().set_space_visible(&id, visible)?)
 }
 
-// -------------------------------------------------------------------- tags
+// Tags.
 
 /// Adds a tag at the end of a space's tags, in the given color or the first
 /// free one. Returns its id.
@@ -341,7 +341,7 @@ pub(crate) fn restore_tag(state: State<'_, AppState>, id: String) -> CommandResu
     Ok(state.vault().restore_tag(&id)?)
 }
 
-// ------------------------------------------------------------------ agenda
+// Agenda.
 
 /// The days `from` to `to` (`YYYY-MM-DD`, inclusive) with their tasks and
 /// events. A week or a month of the calendar: of every space that is
@@ -360,7 +360,7 @@ pub(crate) fn calendar(
     })
 }
 
-// ------------------------------------------------------------------- tasks
+// Tasks.
 
 /// The tasks of one space in manual order, open ones first.
 #[tauri::command(async)]
@@ -444,7 +444,7 @@ pub(crate) fn restore_task(state: State<'_, AppState>, id: String) -> CommandRes
     Ok(state.vault().restore_task(&id)?)
 }
 
-// ------------------------------------------------------------------ events
+// Events.
 
 /// Every event, the latest start first.
 #[tauri::command(async)]
@@ -499,7 +499,7 @@ pub(crate) fn restore_event(state: State<'_, AppState>, id: String) -> CommandRe
     Ok(state.vault().restore_event(&id)?)
 }
 
-// ------------------------------------------------------------------- feeds
+// Feeds.
 
 /// The calendar feeds subscribed to, with how their last fetch went. The
 /// addresses themselves are not included.
@@ -570,7 +570,7 @@ pub(crate) fn refresh_feeds(
     Ok(state.vault().feeds()?)
 }
 
-// ------------------------------------------------------------------- trash
+// Trash.
 
 /// Deleted spaces, events, tasks and calendar feeds that can still be restored.
 #[tauri::command(async)]
@@ -578,7 +578,7 @@ pub(crate) fn trash(state: State<'_, AppState>) -> CommandResult<Trash> {
     Ok(state.vault().trash()?)
 }
 
-// ---------------------------------------------------------------- reminders
+// Reminders.
 
 /// The reminders that came due while Bydyk was not running and have not
 /// been dismissed, oldest first.
@@ -652,7 +652,7 @@ pub(crate) fn set_start_at_login(app: AppHandle, enabled: bool) -> CommandResult
     start_at_login(app)
 }
 
-// ----------------------------------------------------------------- updates
+// Updates.
 
 /// The version running and any newer one found. `null` in a development
 /// build, which never updates itself; then updating is not offered.
@@ -689,7 +689,7 @@ pub(crate) fn set_check_updates(
     Ok(state.vault().set_check_updates(check_updates)?)
 }
 
-// ---------------------------------------------------------------- settings
+// Settings.
 
 #[tauri::command(async)]
 pub(crate) fn get_settings(state: State<'_, AppState>) -> CommandResult<Settings> {

@@ -191,7 +191,7 @@ pub(crate) struct Seen {
     pub(crate) reminder: Option<u32>,
 }
 
-// ---------------------------------------------------------------- reading
+// Reading.
 
 /// Live feeds in the order they were added.
 pub fn list(conn: &Connection, now: &Now) -> Result<Vec<Feed>> {
@@ -362,7 +362,7 @@ pub(crate) fn between(
         .collect())
 }
 
-// ---------------------------------------------------------------- writing
+// Writing.
 
 /// Subscribes to a feed. Returns its id. Nothing is fetched here.
 pub(crate) fn create(writer: &mut Writer<'_>, new: &NewFeed, now: &Now) -> Result<String> {

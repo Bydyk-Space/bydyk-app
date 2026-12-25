@@ -90,10 +90,12 @@ Checks run through [pre-commit](https://pre-commit.com). Install it, then once p
 pre-commit install
 ```
 
-- **On commit:** file hygiene, secret scanning (gitleaks), spelling (typos), Prettier, ESLint,
-  svelte-check, rustfmt and Clippy. Only the tools for the files you changed run.
-- **On push:** the Rust tests, the frontend unit tests, a check that the generated bindings are committed, and
-  `cargo deny check` (install with `cargo install cargo-deny --locked`).
+- **On commit:** file hygiene, secret scanning (gitleaks), spelling (typos), yamllint and
+  actionlint for `.github`, Prettier, ESLint, svelte-check, rustfmt and Clippy. Only the tools for
+  the files you changed run. actionlint also checks the workflows' scripts if
+  [ShellCheck](https://www.shellcheck.net) is installed.
+- **On push:** the Rust tests, the frontend unit tests, a check that the generated bindings are
+  committed, and `cargo deny check`. The hook builds cargo-deny itself on its first run.
 
 CI runs the same checks on Linux (ARM), plus a weekly dependency audit; macOS is built by each
 release.
