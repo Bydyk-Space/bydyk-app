@@ -1,6 +1,7 @@
 //! Bydyk's desktop shell: a window, the OS keychain and the command bridge
 //! around the engine. No rules live here.
 
+mod assistants;
 mod backups;
 mod commands;
 mod error;
@@ -10,7 +11,7 @@ mod reminders;
 mod updates;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use engine::Vault;
 use engine::keystore::KeyStore;
@@ -23,6 +24,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
+pub use crate::assistants::{BRIDGE_ARGUMENT, bridge as assistant_bridge};
 use crate::commands::AppState;
 
 /// The keychain entry's service name. Changing it orphans every user's key.
@@ -101,8 +103,13 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::check_for_update,
             commands::install_update,
             commands::set_check_updates,
+            commands::set_assistant_access,
+            commands::assistant_setup,
         ])
-        .events(collect_events![updates::ShowUpdates])
+        .events(collect_events![
+            assistants::DataChanged,
+            updates::ShowUpdates
+        ])
         // Commands resolve to `{ status: "ok", data } | { status: "error", error }`
         // so the error type reaches TypeScript too.
         .error_handling(ErrorHandlingMode::Result)
@@ -195,7 +202,7 @@ pub fn run() {
                 }
             };
             app.manage(AppState {
-                vault: Mutex::new(vault),
+                vault: Arc::new(Mutex::new(vault)),
                 fetcher: feeds::Fetcher::new(),
                 startup_error,
             });
@@ -204,6 +211,7 @@ pub fn run() {
             reminders::keep_watch(app.handle().clone());
             backups::keep_daily(app.handle().clone());
             updates::keep_checking(app.handle().clone());
+            assistants::serve(app.handle(), &data_dir);
 
             if let Err(e) = tray(app.handle()) {
                 log::warn!("no tray icon: {e}");
@@ -349,7 +357,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Debug builds keep their data apart, so developing never touches real data.
-fn data_dir(app_data_dir: PathBuf) -> PathBuf {
+pub(crate) fn data_dir(app_data_dir: PathBuf) -> PathBuf {
     if cfg!(debug_assertions) {
         app_data_dir.join("dev")
     } else {

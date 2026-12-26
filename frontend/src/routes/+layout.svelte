@@ -4,7 +4,7 @@
   import { onMount, type Snippet } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#lib/app.svelte.ts";
-  import { commands, type Space } from "#lib/bindings.ts";
+  import { commands, events, type Space } from "#lib/bindings.ts";
   import ContextMenu from "#lib/components/ContextMenu.svelte";
   import EventEditor from "#lib/components/EventEditor.svelte";
   import MissedReminders from "#lib/components/MissedReminders.svelte";
@@ -67,7 +67,10 @@
     void app.load();
     const timer = setInterval(refresh, REFRESH_MS);
     window.addEventListener("focus", refresh);
+    // An assistant changed something: show it.
+    const listening = events.dataChanged.listen(refresh);
     return () => {
+      listening.then((stop) => stop()).catch(report);
       clearInterval(timer);
       window.removeEventListener("contextmenu", noMenu);
       window.removeEventListener("focus", refresh);

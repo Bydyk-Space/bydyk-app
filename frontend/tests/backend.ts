@@ -15,16 +15,22 @@ import type {
   Settings,
   Space,
   Status,
+  Task,
   UpdateStatus,
 } from "../src/lib/bindings.ts";
 
 const SPACE = "space-work";
+/** The space's second tag; its first is named after it, as every space's is. */
+export const URGENT = "tag-urgent";
 
 export const space: Space = {
   id: SPACE,
   name: "Work",
   icon: "briefcase",
-  tags: [{ id: SPACE, spaceId: SPACE, name: "Work", color: "steel", items: 0, onlyTagOf: 0 }],
+  tags: [
+    { id: SPACE, spaceId: SPACE, name: "Work", color: "steel", items: 0, onlyTagOf: 0 },
+    { id: URGENT, spaceId: SPACE, name: "Urgent", color: "rose", items: 0, onlyTagOf: 0 },
+  ],
   isHome: true,
   visible: true,
   openTasks: 0,
@@ -42,6 +48,7 @@ export const settings: Settings = {
   reminderPreset: [10, 1],
   keepRunning: true,
   checkUpdates: true,
+  assistantAccess: "off",
   defaultZone: null,
 };
 
@@ -73,6 +80,33 @@ export function ownEvent(title: string, at: Times, more: Partial<Event> = {}): E
     ...more,
   };
   return { kind: "event", event, day: 1, days: 1, starts: when.startTime, ends: when.endTime };
+}
+
+/** One of the app's tasks, as the calendar lists it on the day it is due. */
+export function ownTask(title: string, date: string, more: Partial<Task> = {}): Entry {
+  const due = { date, time: null, zone: null };
+  const task: Task = {
+    id: `task-${title}`,
+    spaceId: SPACE,
+    tags: [SPACE],
+    title,
+    notes: "",
+    due,
+    localDue: { date, time: null },
+    startDate: null,
+    work: null,
+    localWork: null,
+    repeat: null,
+    completed: false,
+    overdue: false,
+    deferred: false,
+    eventId: null,
+    eventTitle: null,
+    reminders: [],
+    dueAtCfp: false,
+    ...more,
+  };
+  return { kind: "task", task, planned: false, working: false };
 }
 
 /** An event from a linked calendar. */
@@ -149,6 +183,12 @@ export async function mockBackend(
         install_update: () => update && { ...update, error: updateFails },
         set_check_updates: ({ checkUpdates }) =>
           (current = { ...current, checkUpdates: checkUpdates === true }),
+        set_assistant_access: ({ access }) =>
+          (current = { ...current, assistantAccess: access as Settings["assistantAccess"] }),
+        assistant_setup: () => ({
+          command: "/Applications/Bydyk.app/Contents/MacOS/bydyk",
+          args: ["mcp"],
+        }),
         calendar: ({ from, to }) => {
           const out = [];
           const day = new Date(`${from}T00:00:00`);
@@ -180,9 +220,12 @@ export async function mockBackend(
         );
         return null;
       };
+      // How often each command was called, for `timesAsked`.
+      const asked = new Map<string, number>();
       Object.assign(window, {
         __TAURI_INTERNALS__: {
           invoke: async (command: string, args?: Record<string, unknown>) => {
+            asked.set(command, (asked.get(command) ?? 0) + 1);
             const answer = answers[command];
             if (answer) return answer(args ?? {});
             console.error(`a command the test does not answer: ${command}`);
@@ -196,6 +239,7 @@ export async function mockBackend(
         },
         __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
         __backend: {
+          asked: (command: string) => asked.get(command) ?? 0,
           listens: (event: string) => (listeners.get(event) ?? []).length > 0,
           emit: (event: string) => {
             for (const id of listeners.get(event) ?? []) {
@@ -219,7 +263,19 @@ export async function mockBackend(
   );
 }
 
-type Backend = { listens(event: string): boolean; emit(event: string): void };
+type Backend = {
+  asked(command: string): number;
+  listens(event: string): boolean;
+  emit(event: string): void;
+};
+
+/** How many times the page has called `command` so far. */
+export function timesAsked(page: Page, command: string): Promise<number> {
+  return page.evaluate(
+    (command) => (window as unknown as { __backend: Backend }).__backend.asked(command),
+    command,
+  );
+}
 
 /**
  * Sends `event` to the page as the backend would, once the page listens

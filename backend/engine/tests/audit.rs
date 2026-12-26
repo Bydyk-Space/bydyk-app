@@ -11,7 +11,7 @@ use engine::feeds::{FeedEdit, NewFeed};
 use engine::ids::HOME_SPACE_ID;
 use engine::keyfile::KdfParams;
 use engine::keystore::MemoryKeyStore;
-use engine::settings::Theme;
+use engine::settings::{AssistantAccess, Theme};
 use engine::tasks::{NewTask, Repeat, TaskEdit};
 use engine::{Error, Vault};
 
@@ -485,4 +485,31 @@ fn a_linked_calendars_address_is_never_in_the_log() {
     );
     let everything = format!("{entries:?}");
     assert!(!everything.contains("SECRET"), "{everything}");
+}
+
+#[test]
+fn what_an_assistant_does_is_recorded_under_its_name() {
+    let (_machine, mut vault) = ready(NOW);
+    // Assistants get nothing until the user allows it, and allowing it is recorded.
+    assert_eq!(vault.assistant_access(), AssistantAccess::Off);
+    vault
+        .set_assistant_access(AssistantAccess::ReadAndChange)
+        .expect("allow");
+    assert_eq!(
+        latest(&vault).changes,
+        [change(
+            "assistantAccess",
+            Some("off"),
+            Some("readAndChange")
+        )]
+    );
+
+    let id = vault.as_assistant("Claude", |vault| add(vault, "From Claude"));
+    let entry = latest(&vault);
+    assert_eq!(entry.action, Action::TaskCreated);
+    assert_eq!(entry.actor.as_deref(), Some("Claude"));
+
+    // The user's own actions carry no name, before and after.
+    vault.delete_task(&id).expect("delete");
+    assert_eq!(latest(&vault).actor, None);
 }

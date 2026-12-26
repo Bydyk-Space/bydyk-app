@@ -3,7 +3,7 @@
   import { app } from "#lib/app.svelte.ts";
   import { clock } from "#lib/clock.ts";
   import { daysBetween, shortDate } from "#lib/dates.ts";
-  import { dotStyle, tagNames } from "#lib/tags.ts";
+  import { dotStyle, tagNamesBeside } from "#lib/tags.ts";
   import type { Task } from "#lib/bindings.ts";
   import { drag } from "#lib/drag.svelte.ts";
   import { openTaskMenu } from "#lib/menu.svelte.ts";
@@ -98,7 +98,7 @@
       : null,
   );
   let tooltip = $derived(
-    [task.title, repeats, deadline, dueNote, spaceName, tagNames(task.tags)]
+    [task.title, repeats, deadline, dueNote, spaceName, tagNamesBeside(spaceName, task.tags)]
       .filter((part) => part)
       .join(" · "),
   );

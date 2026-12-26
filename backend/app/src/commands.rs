@@ -7,7 +7,7 @@
     reason = "Tauri hands a command its arguments by value"
 )]
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use engine::agenda::Calendar;
 use engine::audit::Activity;
@@ -15,7 +15,7 @@ use engine::backups::Backups;
 use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
 use engine::feeds::{Feed, FeedEdit, NewFeed, Which};
 use engine::reminders::Reminder;
-use engine::settings::{Settings, TextSize, Theme, TimeFormat, WeekStart};
+use engine::settings::{AssistantAccess, Settings, TextSize, Theme, TimeFormat, WeekStart};
 use engine::spaces::{Icon, Removed, Space};
 use engine::tags::Color;
 use engine::tasks::{NewTask, Task, TaskEdit};
@@ -26,12 +26,14 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt;
 use zeroize::Zeroizing;
 
+use crate::assistants::{self, AssistantSetup};
 use crate::error::CommandError;
 use crate::feeds::{self, Fetcher};
 use crate::updates::{self, UpdateStatus, Updates};
 
 pub(crate) struct AppState {
-    pub(crate) vault: Mutex<Vault>,
+    /// Shared with the server for assistants, which runs beside the window.
+    pub(crate) vault: Arc<Mutex<Vault>>,
     /// Makes the network requests for calendar feeds.
     pub(crate) fetcher: Fetcher,
     /// Set when the vault could not be started at launch (for example a
@@ -699,6 +701,21 @@ pub(crate) fn set_check_updates(
     check_updates: bool,
 ) -> CommandResult<Settings> {
     Ok(state.vault().set_check_updates(check_updates)?)
+}
+
+/// Sets what an assistant connected to Bydyk may do.
+#[tauri::command(async)]
+pub(crate) fn set_assistant_access(
+    state: State<'_, AppState>,
+    access: AssistantAccess,
+) -> CommandResult<Settings> {
+    Ok(state.vault().set_assistant_access(access)?)
+}
+
+/// The command an assistant's app has to be given to reach Bydyk.
+#[tauri::command(async)]
+pub(crate) fn assistant_setup() -> CommandResult<AssistantSetup> {
+    Ok(assistants::setup().map_err(engine::Error::from)?)
 }
 
 // Settings.

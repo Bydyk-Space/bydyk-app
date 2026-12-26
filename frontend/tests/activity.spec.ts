@@ -29,6 +29,7 @@ const deleted: Activity = {
   date: TODAY,
   time: "09:05",
   action: "spaceDeleted",
+  actor: "Claude",
   title: "Trip",
   changes: [],
   facts: [{ name: "tasks", value: "2" }],
@@ -56,7 +57,8 @@ test("the Activity tab lists what was done by day, with each change's values", a
   // Dates are written as the browser's language writes them.
   await expect(today).toContainText(/Due date: Sun,? (20 Dec|Dec 20).* → Tue,? (22 Dec|Dec 22)/);
   await expect(today).toContainText("Notes: none → Bring the X-ray");
-  await expect(today).toContainText("Deleted space “Trip”");
+  // What an assistant did carries its name.
+  await expect(today).toContainText(/Deleted space “Trip”\s*by Claude/);
   await expect(today).toContainText("2 tasks went with it");
 
   const yesterday = settings.getByRole("region", { name: "Yesterday" });

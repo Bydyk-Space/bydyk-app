@@ -44,6 +44,15 @@ export function tagNames(ids: string[]): string {
 }
 
 /**
+ * The tags' names to show beside the space's name: none when the only tag
+ * is the one named after the space, which would say the same thing twice.
+ */
+export function tagNamesBeside(spaceName: string, ids: string[]): string {
+  const names = findTags(ids).map((tag) => tag.name);
+  return names.length === 1 && names[0] === spaceName ? "" : names.join(", ");
+}
+
+/**
  * A CSS background that shows these tags' colors side by side in equal
  * parts: one plain color for one tag, hard-edged stripes for several.
  */

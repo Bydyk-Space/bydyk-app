@@ -58,6 +58,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "audit_log",
         sql: include_str!("../migrations/0003_audit_log.sql"),
     },
+    Migration {
+        version: 4,
+        name: "audit_actor",
+        sql: include_str!("../migrations/0004_audit_actor.sql"),
+    },
 ];
 
 const BACKUPS_TO_KEEP: usize = 5;

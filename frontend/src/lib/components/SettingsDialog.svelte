@@ -4,6 +4,7 @@
   import type { Backups, TextSize, Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
   import { localToday, shortDate, systemZone } from "#lib/dates.ts";
   import ActivityLog from "./ActivityLog.svelte";
+  import AssistantsSettings from "./AssistantsSettings.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Segments from "./Segments.svelte";
   import RemindersField from "./RemindersField.svelte";
@@ -25,6 +26,7 @@
     { value: "datetime", label: "Date & time" },
     { value: "reminders", label: "Reminders" },
     { value: "backups", label: "Backups" },
+    { value: "assistants", label: "Assistants" },
     { value: "activity", label: "Activity" },
     ...(app.update ? [{ value: "updates", label: "Updates" }] : []),
   ]);
@@ -196,14 +198,15 @@
     <!-- One tab per subject, all the same height so the dialog does not
          jump when another is picked. -->
     <Tabs.Root bind:value={tab} class="min-h-[32rem] min-w-0 gap-5">
-      <Tabs.List class="w-full" aria-label="Settings sections">
-        <!-- Each tab is as wide as its label needs, since equal ones would
-             not hold the longer labels; in a narrow window the text is smaller. -->
+      <!-- More tabs than one row holds: each is as wide as its label and
+           the row wraps onto a second line, so a tab has a height of its
+           own and not a share of the row's. -->
+      <Tabs.List
+        class="w-full flex-wrap justify-start gap-y-0.5 group-data-horizontal/tabs:h-auto"
+        aria-label="Settings sections"
+      >
         {#each tabs as each (each.value)}
-          <Tabs.Trigger
-            class="min-w-0 flex-auto px-1.5 max-sm:px-1 max-sm:text-[11px]"
-            value={each.value}
-          >
+          <Tabs.Trigger class="h-7.5 flex-none px-2.5 max-sm:px-2" value={each.value}>
             {each.label}
           </Tabs.Trigger>
         {/each}
@@ -382,6 +385,10 @@
             <Button variant="outline" size="sm" onclick={pickBackup}>Restore from a backup…</Button>
           </div>
         </div>
+      </Tabs.Content>
+
+      <Tabs.Content class="grid min-w-0 content-start gap-5" value="assistants">
+        <AssistantsSettings />
       </Tabs.Content>
 
       <Tabs.Content class="grid min-w-0 content-start gap-5" value="activity">

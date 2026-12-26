@@ -30,7 +30,7 @@ use crate::keyfile::{self, KdfParams, KeyFile};
 use crate::keys::RootKey;
 use crate::keystore::KeyStore;
 use crate::reminders::{self, Kind, Reminder};
-use crate::settings::{self, Settings, TextSize, Theme, TimeFormat, WeekStart};
+use crate::settings::{self, AssistantAccess, Settings, TextSize, Theme, TimeFormat, WeekStart};
 use crate::spaces::{self, Removed, Space};
 use crate::tags;
 use crate::tasks::{self, NewTask, Task, TaskEdit};
@@ -80,6 +80,8 @@ pub struct Vault {
     /// Unlock attempts that failed since the last one that worked. They go
     /// into the audit log once it is open.
     failed_unlocks: u32,
+    /// The assistant acting just now, for the audit log; `None` for the user.
+    actor: Option<String>,
 }
 
 struct Open {
@@ -100,6 +102,7 @@ impl Vault {
             open: None,
             fixed_now: None,
             failed_unlocks: 0,
+            actor: None,
         }
     }
 
@@ -265,6 +268,15 @@ impl Vault {
         Ok(())
     }
 
+    /// Runs `work` on behalf of the assistant called `name`: what it changes
+    /// is recorded in the audit log as done by that assistant.
+    pub fn as_assistant<T>(&mut self, name: &str, work: impl FnOnce(&mut Self) -> T) -> T {
+        self.actor = Some(name.to_string());
+        let done = work(self);
+        self.actor = None;
+        done
+    }
+
     /// The audit log, newest first: up to `limit` entries before the one
     /// with id `before`, or the latest.
     pub fn activity(&self, before: Option<u32>, limit: u32) -> Result<Vec<Activity>> {
@@ -414,7 +426,8 @@ impl Vault {
         } else {
             Action::SpaceHidden
         };
-        audit::record_plain(&tx, &Note::on(action, "spaces", id), &self.now())?;
+        let note = Note::on(action, "spaces", id).by(self.actor.as_deref());
+        audit::record_plain(&tx, &note, &self.now())?;
         tx.commit()?;
         Ok(())
     }
@@ -743,6 +756,19 @@ impl Vault {
             .unwrap_or(false)
     }
 
+    /// Sets what a connected assistant may do.
+    pub fn set_assistant_access(&mut self, access: AssistantAccess) -> Result<Settings> {
+        self.change_settings(|conn| settings::set_assistant_access(conn, access))
+    }
+
+    /// What a connected assistant may do: nothing while Bydyk is locked or
+    /// not set up.
+    pub fn assistant_access(&self) -> AssistantAccess {
+        self.opened()
+            .and_then(|open| settings::assistant_access(&open.conn))
+            .unwrap_or_default()
+    }
+
     pub fn set_check_updates(&mut self, check_updates: bool) -> Result<Settings> {
         self.change_settings(|conn| settings::set_check_updates(conn, check_updates))
     }
@@ -898,9 +924,10 @@ impl Vault {
         edit: impl FnOnce(&mut Writer<'_>) -> Result<T>,
     ) -> Result<T> {
         let now = self.now();
+        let actor = self.actor.clone();
         self.write(|w| {
             let value = edit(w)?;
-            audit::record(w, note(&value), &now)?;
+            audit::record(w, note(&value).by(actor.as_deref()), &now)?;
             Ok(value)
         })
     }

@@ -229,10 +229,15 @@ export const commands = {
 	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus | null>("install_update", undefined, options),
 	/** Sets whether Bydyk looks for a newer version by itself. */
 	setCheckUpdates: (checkUpdates: boolean, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_check_updates", { checkUpdates }, options)),
+	/** Sets what an assistant connected to Bydyk may do. */
+	setAssistantAccess: (access: AssistantAccess, options?: InvokeOptions) => typedError<Settings, CommandError>(__TAURI_INVOKE("set_assistant_access", { access }, options)),
+	/** The command an assistant's app has to be given to reach Bydyk. */
+	assistantSetup: (options?: InvokeOptions) => typedError<AssistantSetup, CommandError>(__TAURI_INVOKE("assistant_setup", undefined, options)),
 };
 
 /** Events */
 export const events = {
+	dataChanged: makeEvent<DataChanged, DataChanged>("data-changed"),
 	showUpdates: makeEvent<ShowUpdates, ShowUpdates>("show-updates"),
 };
 
@@ -291,6 +296,8 @@ export type Activity = {
 	date: string,
 	time: string,
 	action: Action,
+	/**  The assistant that did it, by the name it gave; `None` for the user. */
+	actor?: string | null,
 	/**
 	 *  The item's title or name at the time. Empty for an action on no item,
 	 *  and once the item's content has been erased.
@@ -300,6 +307,21 @@ export type Activity = {
 	changes: FieldChange[],
 	/**  Anything else worth knowing, such as how many tasks went with a space. */
 	facts: Fact[],
+};
+
+/**
+ *  What an assistant connected to Bydyk (an MCP client such as Claude) may
+ *  do with the tasks, events, spaces and tags.
+ */
+export type AssistantAccess = 
+/**  Nothing: every request is refused. */
+"off" | "readOnly" | "readAndChange";
+
+/**  What an MCP client is told to launch, for Settings to show. */
+export type AssistantSetup = {
+	/**  This binary's path. */
+	command: string,
+	args: string[],
 };
 
 /**  What the user is told about backups. */
@@ -342,6 +364,12 @@ export type ConferenceStatus =
 "speaking" | 
 /**  The proposal was turned down. */
 "rejected";
+
+/**
+ *  Tells the window that an assistant changed something, so it shows the
+ *  data afresh.
+ */
+export type DataChanged = null;
 
 export type Day = {
 	/**  `YYYY-MM-DD`. */
@@ -745,6 +773,8 @@ export type Settings = {
 	keepRunning: boolean,
 	/**  Bydyk looks for a newer version by itself, at launch and once a day. */
 	checkUpdates: boolean,
+	/**  What a connected assistant may do. Off until the user allows it. */
+	assistantAccess: AssistantAccess,
 	/**
 	 *  IANA zone name offered for a task's or event's time when one is first set.
 	 *  `None` leaves the zone empty, so the time follows the user.

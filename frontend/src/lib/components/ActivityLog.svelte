@@ -80,6 +80,9 @@
                 {:else if isItemAction(entry.action)}
                   <span class="text-muted-foreground">(erased)</span>
                 {/if}
+                {#if entry.actor}
+                  <span class="text-muted-foreground">by {entry.actor}</span>
+                {/if}
               </p>
               {#if entry.changes.length > 0 || entry.facts.length > 0}
                 <ul class="grid gap-0.5 text-xs text-muted-foreground">

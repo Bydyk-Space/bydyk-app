@@ -7,6 +7,7 @@ import { toast } from "svelte-sonner";
 
 import {
   commands,
+  type AssistantAccess,
   type CommandError,
   type ErrorCode,
   type Event,
@@ -107,6 +108,7 @@ class App {
     reminderPreset: [10, 1],
     keepRunning: true,
     checkUpdates: true,
+    assistantAccess: "off",
     defaultZone: null,
   });
   /** Held only while the user has not yet confirmed saving it. */
@@ -198,6 +200,11 @@ class App {
   /** Sets whether closing the window leaves Bydyk running for reminders. */
   async setKeepRunning(keepRunning: boolean) {
     this.settings = await call(commands.setKeepRunning(keepRunning));
+  }
+
+  /** Sets what an assistant connected to Bydyk may do. */
+  async setAssistantAccess(access: AssistantAccess) {
+    this.settings = await call(commands.setAssistantAccess(access));
   }
 
   /** Sets whether Bydyk looks for a new version by itself. */

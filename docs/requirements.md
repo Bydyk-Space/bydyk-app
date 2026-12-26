@@ -185,6 +185,19 @@ Decided 25 December 2026, for 0.2.0.
 - Entries are kept for a year. When an item's content is erased from the Trash, the title and values its entries hold are erased too; the entries themselves stay, saying an erased item was acted on.
 - Settings has an Activity tab: the log newest first, by day, a page at a time. There is no search or export yet.
 
+## Assistants (MCP)
+
+Decided 25 December 2026, for 0.2.0.
+
+- An assistant the user already has (Claude Desktop, Claude Code and other clients of the Model Context Protocol) can work with Bydyk's data. Bydyk itself calls no AI service and holds no AI key: the assistant asks, Bydyk answers.
+- The running app is the server. It listens on a socket file in its data folder that only the user can open. A client launches Bydyk's own binary as `bydyk mcp`, which only passes bytes between the client and that socket. The app stays the only writer of the database and the key never leaves it; Bydyk has to be running and unlocked.
+- What an assistant may do is chosen in Settings › Assistants and checked on every request: nothing (the default), read, or read and change. A refusal says where to change it, so the assistant can tell the user.
+- Reading covers spaces and tags, tasks, the user's events, the calendar for a range of days (events from linked calendars included, read-only) and a search of titles, notes and locations.
+- Changing covers adding, editing, completing and deleting tasks; adding, editing and deleting events; adding and renaming spaces and tags. Deletions go to the Trash as the user's own do. Spaces and tags cannot be deleted by an assistant.
+- Never offered: settings, backups, the recovery code, linked calendars' addresses, and the audit log.
+- What an assistant changes is recorded in the audit log under the name the assistant gave, and the window shows the change at once.
+- Unix sockets only for now, which covers macOS and Linux.
+
 ## Reminders and background behaviour
 
 Decided 16 December 2026.

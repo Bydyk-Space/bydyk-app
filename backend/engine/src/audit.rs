@@ -9,6 +9,9 @@
 //! secret: only its host is kept. Entries about synced data are written in the same transaction as
 //! the change, so the log and the data never disagree.
 //!
+//! An action taken by an assistant connected to Bydyk is recorded like the
+//! user's own, with the assistant's name as its actor.
+//!
 //! The log is device-local: it is never synced, and a restored backup takes
 //! over the log of the database it replaces (see [`take`] and [`put`]).
 //! Entries are kept for [`RETENTION_DAYS`]. When an item's content is erased
@@ -89,6 +92,8 @@ pub struct Activity {
     pub date: String,
     pub time: String,
     pub action: Action,
+    /// The assistant that did it, by the name it gave; `None` for the user.
+    pub actor: Option<String>,
     /// The item's title or name at the time. Empty for an action on no item,
     /// and once the item's content has been erased.
     pub title: String,
@@ -123,6 +128,7 @@ pub(crate) struct Note {
     action: Action,
     item: Option<(&'static str, String)>,
     facts: Vec<Fact>,
+    actor: Option<String>,
 }
 
 impl Note {
@@ -131,6 +137,7 @@ impl Note {
             action,
             item: None,
             facts: Vec::new(),
+            actor: None,
         }
     }
 
@@ -148,6 +155,13 @@ impl Note {
             name: name.to_string(),
             value: value.to_string(),
         });
+        self
+    }
+
+    /// Who did it, when it was not the user: an assistant's name.
+    #[must_use]
+    pub(crate) fn by(mut self, actor: Option<&str>) -> Self {
+        self.actor = actor.map(str::to_string);
         self
     }
 
@@ -245,7 +259,7 @@ pub fn list(
     now: &Now,
 ) -> Result<Vec<Activity>> {
     let mut statement = conn.prepare(
-        "SELECT id, at, action, title, details FROM audit_log
+        "SELECT id, at, action, title, details, actor FROM audit_log
           WHERE ?1 IS NULL OR id < ?1
           ORDER BY id DESC
           LIMIT ?2",
@@ -257,11 +271,12 @@ pub fn list(
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
         ))
     })?;
     let mut entries = Vec::new();
     for row in rows {
-        let (id, at, action, title, details) = row?;
+        let (id, at, action, title, details, actor) = row?;
         // An entry this version cannot read (written by a newer one) is skipped.
         let Ok(action) = serde_json::from_value::<Action>(Json::String(action)) else {
             continue;
@@ -275,6 +290,7 @@ pub fn list(
             date: moment.date().to_string(),
             time: moment.time().strftime("%H:%M").to_string(),
             action,
+            actor: (!actor.is_empty()).then_some(actor),
             title,
             changes: details.changes,
             facts: details.facts,
@@ -311,11 +327,13 @@ struct SavedRow {
     item_id: Option<String>,
     title: String,
     details: String,
+    actor: String,
 }
 
 pub(crate) fn take(conn: &Connection) -> Result<Saved> {
     let mut statement = conn.prepare(
-        "SELECT id, at, action, item_table, item_id, title, details FROM audit_log ORDER BY id",
+        "SELECT id, at, action, item_table, item_id, title, details, actor
+           FROM audit_log ORDER BY id",
     )?;
     let rows = statement
         .query_map([], |row| {
@@ -327,6 +345,7 @@ pub(crate) fn take(conn: &Connection) -> Result<Saved> {
                 item_id: row.get(4)?,
                 title: row.get(5)?,
                 details: row.get(6)?,
+                actor: row.get(7)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -339,8 +358,8 @@ pub(crate) fn put(conn: &Connection, saved: &Saved) -> Result<()> {
     tx.execute("DELETE FROM audit_log", [])?;
     for row in &saved.0 {
         tx.execute(
-            "INSERT INTO audit_log (id, at, action, item_table, item_id, title, details)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO audit_log (id, at, action, item_table, item_id, title, details, actor)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 row.id,
                 row.at,
@@ -348,7 +367,8 @@ pub(crate) fn put(conn: &Connection, saved: &Saved) -> Result<()> {
                 row.item_table,
                 row.item_id,
                 row.title,
-                row.details
+                row.details,
+                row.actor
             ],
         )?;
     }
@@ -380,15 +400,16 @@ fn insert(conn: &Connection, note: &Note, changes: &[FieldChange], now: &Now) ->
     })
     .map_err(|e| json_error(&e))?;
     conn.execute(
-        "INSERT INTO audit_log (at, action, item_table, item_id, title, details)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO audit_log (at, action, item_table, item_id, title, details, actor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             now.millis(),
             action.as_str().unwrap_or_default(),
             table,
             id,
             title,
-            details
+            details,
+            note.actor.as_deref().unwrap_or_default()
         ],
     )?;
     Ok(())

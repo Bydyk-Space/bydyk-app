@@ -18,6 +18,7 @@ const TEXT_SIZE: &str = "text_size";
 const REMINDER_TIME: &str = "reminder_time";
 const KEEP_RUNNING: &str = "keep_running";
 const REMINDER_PRESET: &str = "reminder_preset";
+const ASSISTANT_ACCESS: &str = "assistant_access";
 const CHECK_UPDATES: &str = "check_updates";
 
 /// When of a day an item without a time is reminded about, unless changed.
@@ -151,6 +152,38 @@ impl TextSize {
     }
 }
 
+/// What an assistant connected to Bydyk (an MCP client such as Claude) may
+/// do with the tasks, events, spaces and tags.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum AssistantAccess {
+    /// Nothing: every request is refused.
+    #[default]
+    Off,
+    ReadOnly,
+    ReadAndChange,
+}
+
+impl AssistantAccess {
+    fn as_str(self) -> &'static str {
+        match self {
+            AssistantAccess::Off => "off",
+            AssistantAccess::ReadOnly => "read_only",
+            AssistantAccess::ReadAndChange => "read_and_change",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "off" => Some(AssistantAccess::Off),
+            "read_only" => Some(AssistantAccess::ReadOnly),
+            "read_and_change" => Some(AssistantAccess::ReadAndChange),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +205,8 @@ pub struct Settings {
     pub keep_running: bool,
     /// Bydyk looks for a newer version by itself, at launch and once a day.
     pub check_updates: bool,
+    /// What a connected assistant may do. Off until the user allows it.
+    pub assistant_access: AssistantAccess,
     /// IANA zone name offered for a task's or event's time when one is first set.
     /// `None` leaves the zone empty, so the time follows the user.
     pub default_zone: Option<String>,
@@ -200,6 +235,7 @@ pub fn load(conn: &Connection) -> Result<Settings> {
         reminder_preset: reminder_preset(conn)?,
         keep_running: keep_running(conn)?,
         check_updates: check_updates(conn)?,
+        assistant_access: assistant_access(conn)?,
         default_zone: get(conn, DEFAULT_ZONE)?.filter(|zone| !zone.is_empty()),
     })
 }
@@ -288,6 +324,17 @@ pub fn set_check_updates(conn: &Connection, check_updates: bool) -> Result<()> {
         CHECK_UPDATES,
         if check_updates { "yes" } else { "no" },
     )
+}
+
+/// What a connected assistant may do. Nothing unless the user allowed it.
+pub fn assistant_access(conn: &Connection) -> Result<AssistantAccess> {
+    Ok(get(conn, ASSISTANT_ACCESS)?
+        .and_then(|text| AssistantAccess::parse(&text))
+        .unwrap_or_default())
+}
+
+pub fn set_assistant_access(conn: &Connection, access: AssistantAccess) -> Result<()> {
+    set(conn, ASSISTANT_ACCESS, access.as_str())
 }
 
 pub fn set_text_size(conn: &Connection, text_size: TextSize) -> Result<()> {
