@@ -18,6 +18,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::agenda::{self, Calendar};
+use crate::audit::{self, Action, Activity, Note};
 use crate::backups::{self, Backups};
 use crate::changes::{self, Writer};
 use crate::dates::Now;
@@ -76,6 +77,9 @@ pub struct Vault {
     open: Option<Open>,
     /// A fixed "now", for tests. Normally the system clock is used.
     fixed_now: Option<Now>,
+    /// Unlock attempts that failed since the last one that worked. They go
+    /// into the audit log once it is open.
+    failed_unlocks: u32,
 }
 
 struct Open {
@@ -95,6 +99,7 @@ impl Vault {
             key_file,
             open: None,
             fixed_now: None,
+            failed_unlocks: 0,
         }
     }
 
@@ -177,6 +182,7 @@ impl Vault {
 
         let code = recovery::encode(&key);
         self.open_with(key, false)?;
+        self.note(&Note::new(Action::VaultCreated));
         Ok(code)
     }
 
@@ -184,8 +190,13 @@ impl Vault {
         if self.open.is_some() {
             return Ok(());
         }
-        let key = self.key_file.read(passphrase)?;
-        self.open_with(key, false)
+        let key = self
+            .key_file
+            .read(passphrase)
+            .inspect_err(|e| self.count_failure(e))?;
+        self.open_with(key, false)?;
+        self.note_unlock(Action::UnlockedWithPassphrase);
+        Ok(())
     }
 
     /// Restores access with the recovery code and stores the key again.
@@ -202,10 +213,13 @@ impl Vault {
         if !self.database_exists() {
             return Err(Error::Internal("there is no database to unlock".into()));
         }
-        let key = recovery::decode(code)?;
+        let key = recovery::decode(code).inspect_err(|e| self.count_failure(e))?;
 
         // Check the key really opens this database before storing it anywhere.
-        drop(db::open(&self.database_path(), &key.database_key())?);
+        drop(
+            db::open(&self.database_path(), &key.database_key())
+                .inspect_err(|e| self.count_failure(e))?,
+        );
 
         if self.keystore.is_available() {
             self.store_in_keychain(&key)?;
@@ -218,24 +232,43 @@ impl Vault {
         // Needing the recovery code usually means the database has moved to
         // another machine. Give it a fresh device id so two machines never
         // stamp changes under the same one.
-        self.open_with(key, true)
+        self.open_with(key, true)?;
+        self.note_unlock(Action::UnlockedWithRecoveryCode);
+        Ok(())
     }
 
     /// The recovery code, for showing again. Only available while unlocked.
+    /// Recorded in the audit log, as it is the key to everything.
     pub fn recovery_code(&self) -> Result<String> {
-        Ok(recovery::encode(&self.opened()?.root_key))
+        let code = recovery::encode(&self.opened()?.root_key);
+        self.note(&Note::new(Action::RecoveryCodeShown));
+        Ok(code)
+    }
+
+    /// Fails while locked, when there is no recovery code to show or save.
+    pub fn require_unlocked(&self) -> Result<()> {
+        self.opened().map(|_| ())
     }
 
     /// Saves the recovery code as a text file at `path`. Only available while unlocked.
     pub fn save_recovery_code(&self, path: &Path) -> Result<()> {
-        recovery::save(path, &self.recovery_code()?)
+        recovery::save(path, &recovery::encode(&self.opened()?.root_key))?;
+        self.note(&Note::new(Action::RecoveryCodeSaved).fact("file", &path.display()));
+        Ok(())
     }
 
     pub fn acknowledge_recovery_code(&mut self) -> Result<()> {
         let open = self.opened_mut()?;
         settings::set(&open.conn, settings::RECOVERY_CODE_ACKNOWLEDGED, "1")?;
         open.recovery_code_acknowledged = true;
+        self.note(&Note::new(Action::RecoveryCodeAcknowledged));
         Ok(())
+    }
+
+    /// The audit log, newest first: up to `limit` entries before the one
+    /// with id `before`, or the latest.
+    pub fn activity(&self, before: Option<u32>, limit: u32) -> Result<Vec<Activity>> {
+        audit::list(&self.opened()?.conn, before, limit, &self.now())
     }
 
     /// Pins the current moment and time zone. Tests use this; pass `None`
@@ -257,7 +290,10 @@ impl Vault {
     /// Adds a space, with a first tag named after it.
     pub fn create_space(&mut self, name: &str) -> Result<String> {
         let now = self.now();
-        self.write(|w| spaces::create(w, name, None, &now))
+        self.act(
+            |id: &String| Note::on(Action::SpaceCreated, "spaces", id),
+            |w| spaces::create(w, name, None, &now),
+        )
     }
 
     /// Adds a space with the given icon, or with a folder.
@@ -267,15 +303,24 @@ impl Vault {
         icon: Option<spaces::Icon>,
     ) -> Result<String> {
         let now = self.now();
-        self.write(|w| spaces::create(w, name, icon, &now))
+        self.act(
+            |id: &String| Note::on(Action::SpaceCreated, "spaces", id),
+            |w| spaces::create(w, name, icon, &now),
+        )
     }
 
     pub fn set_space_icon(&mut self, id: &str, icon: spaces::Icon) -> Result<()> {
-        self.write(|w| spaces::set_icon(w, id, icon))
+        self.act(
+            |()| Note::on(Action::SpaceEdited, "spaces", id),
+            |w| spaces::set_icon(w, id, icon),
+        )
     }
 
     pub fn rename_space(&mut self, id: &str, name: &str) -> Result<()> {
-        self.write(|w| spaces::rename(w, id, name))
+        self.act(
+            |()| Note::on(Action::SpaceEdited, "spaces", id),
+            |w| spaces::rename(w, id, name),
+        )
     }
 
     /// Moves a space to sit just before `before`, or to the end.
@@ -287,12 +332,23 @@ impl Vault {
     /// Returns how many went with it.
     pub fn delete_space(&mut self, id: &str) -> Result<Removed> {
         let now = self.now();
-        self.write(|w| spaces::delete(w, id, &now))
+        self.act(
+            |removed: &Removed| {
+                Note::on(Action::SpaceDeleted, "spaces", id)
+                    .count("tasks", removed.tasks)
+                    .count("events", removed.events)
+                    .count("feeds", removed.feeds)
+            },
+            |w| spaces::delete(w, id, &now),
+        )
     }
 
     /// Brings back a deleted space and the tasks and events deleted with it.
     pub fn restore_space(&mut self, id: &str) -> Result<()> {
-        self.write(|w| spaces::restore(w, id))
+        self.act(
+            |()| Note::on(Action::SpaceRestored, "spaces", id),
+            |w| spaces::restore(w, id),
+        )
     }
 
     // Tags.
@@ -305,12 +361,18 @@ impl Vault {
         color: Option<tags::Color>,
     ) -> Result<String> {
         let now = self.now();
-        self.write(|w| tags::create(w, space_id, name, color, &now))
+        self.act(
+            |id: &String| Note::on(Action::TagCreated, "tags", id),
+            |w| tags::create(w, space_id, name, color, &now),
+        )
     }
 
     /// Renames and recolors a tag.
     pub fn update_tag(&mut self, id: &str, name: &str, color: tags::Color) -> Result<()> {
-        self.write(|w| tags::update(w, id, name, color))
+        self.act(
+            |()| Note::on(Action::TagEdited, "tags", id),
+            |w| tags::update(w, id, name, color),
+        )
     }
 
     /// Moves a tag to sit just before `before` among its space's tags, or to the end.
@@ -321,19 +383,40 @@ impl Vault {
     /// Deletes a tag, unless something would be left without one.
     pub fn delete_tag(&mut self, id: &str) -> Result<()> {
         let now = self.now();
-        self.write(|w| tags::delete(w, id, &now))
+        self.act(
+            |()| Note::on(Action::TagDeleted, "tags", id),
+            |w| tags::delete(w, id, &now),
+        )
     }
 
     /// Brings back a deleted tag, onto everything that carried it.
     pub fn restore_tag(&mut self, id: &str) -> Result<()> {
-        self.write(|w| tags::restore(w, id))
+        self.act(
+            |()| Note::on(Action::TagRestored, "tags", id),
+            |w| tags::restore(w, id),
+        )
     }
 
     /// Switches a space on or off in the calendar. A device-local setting.
     pub fn set_space_visible(&mut self, id: &str, visible: bool) -> Result<()> {
         let conn = &self.opened()?.conn;
         spaces::require_live(conn, id)?;
-        settings::set_space_hidden(conn, id, !visible)
+        let shown = !settings::hidden_spaces(conn)?
+            .iter()
+            .any(|hidden| hidden == id);
+        if shown == visible {
+            return Ok(());
+        }
+        let tx = conn.unchecked_transaction()?;
+        settings::set_space_hidden(&tx, id, !visible)?;
+        let action = if visible {
+            Action::SpaceShown
+        } else {
+            Action::SpaceHidden
+        };
+        audit::record_plain(&tx, &Note::on(action, "spaces", id), &self.now())?;
+        tx.commit()?;
+        Ok(())
     }
 
     // Tasks.
@@ -379,13 +462,19 @@ impl Vault {
 
     pub fn create_task(&mut self, new: &NewTask) -> Result<Task> {
         let now = self.now();
-        let id = self.write(|w| tasks::create(w, new, &now))?;
+        let id = self.act(
+            |id: &String| Note::on(Action::TaskCreated, "tasks", id),
+            |w| tasks::create(w, new, &now),
+        )?;
         self.settle_reminders(Kind::Task, &id)?;
         self.task(&id)
     }
 
     pub fn update_task(&mut self, id: &str, edit: &TaskEdit) -> Result<Task> {
-        self.write(|w| tasks::update(w, id, edit))?;
+        self.act(
+            |()| Note::on(Action::TaskEdited, "tasks", id),
+            |w| tasks::update(w, id, edit),
+        )?;
         self.settle_reminders(Kind::Task, id)?;
         self.task(id)
     }
@@ -399,19 +488,33 @@ impl Vault {
         day: Option<&str>,
     ) -> Result<()> {
         let now = self.now();
-        self.write(|w| tasks::set_completed(w, id, completed, day, &now))?;
+        let action = if completed {
+            Action::TaskCompleted
+        } else {
+            Action::TaskReopened
+        };
+        self.act(
+            |()| Note::on(action, "tasks", id),
+            |w| tasks::set_completed(w, id, completed, day, &now),
+        )?;
         self.settle_reminders(Kind::Task, id)
     }
 
     /// Moves a task to another day (`YYYY-MM-DD`), or clears its due date.
     pub fn reschedule_task(&mut self, id: &str, date: Option<&str>) -> Result<()> {
-        self.write(|w| tasks::reschedule(w, id, date))?;
+        self.act(
+            |()| Note::on(Action::TaskEdited, "tasks", id),
+            |w| tasks::reschedule(w, id, date),
+        )?;
         self.settle_reminders(Kind::Task, id)
     }
 
     /// Moves the time to work on a task to another day (`YYYY-MM-DD`).
     pub fn replan_task(&mut self, id: &str, date: &str) -> Result<()> {
-        self.write(|w| tasks::replan(w, id, date))?;
+        self.act(
+            |()| Note::on(Action::TaskEdited, "tasks", id),
+            |w| tasks::replan(w, id, date),
+        )?;
         self.settle_reminders(Kind::Task, id)
     }
 
@@ -422,11 +525,17 @@ impl Vault {
 
     pub fn delete_task(&mut self, id: &str) -> Result<()> {
         let now = self.now();
-        self.write(|w| tasks::delete(w, id, &now))
+        self.act(
+            |()| Note::on(Action::TaskDeleted, "tasks", id),
+            |w| tasks::delete(w, id, &now),
+        )
     }
 
     pub fn restore_task(&mut self, id: &str) -> Result<()> {
-        self.write(|w| tasks::restore(w, id))
+        self.act(
+            |()| Note::on(Action::TaskRestored, "tasks", id),
+            |w| tasks::restore(w, id),
+        )
     }
 
     // Events.
@@ -449,13 +558,22 @@ impl Vault {
 
     pub fn create_event(&mut self, new: &NewEvent) -> Result<Event> {
         let now = self.now();
-        let id = self.write(|w| events::create(w, new, &now))?;
+        let id = self.act(
+            |id: &String| Note::on(Action::EventCreated, "events", id),
+            |w| events::create(w, new, &now),
+        )?;
         self.settle_reminders(Kind::Event, &id)?;
         self.event(&id)
     }
 
     pub fn update_event(&mut self, id: &str, edit: &EventEdit) -> Result<Event> {
-        let moved = self.write(|w| events::update(w, id, edit))?;
+        let moved = self.act(
+            |moved: &Vec<String>| {
+                Note::on(Action::EventEdited, "events", id)
+                    .count("tasksMoved", u32::try_from(moved.len()).unwrap_or(u32::MAX))
+            },
+            |w| events::update(w, id, edit),
+        )?;
         self.settle_reminders(Kind::Event, id)?;
         // Tasks that moved with the CFP deadline.
         for task in &moved {
@@ -466,18 +584,27 @@ impl Vault {
 
     /// Sets a conference's status.
     pub fn set_conference_status(&mut self, id: &str, status: ConferenceStatus) -> Result<()> {
-        self.write(|w| events::set_conference_status(w, id, status))
+        self.act(
+            |()| Note::on(Action::EventEdited, "events", id),
+            |w| events::set_conference_status(w, id, status),
+        )
     }
 
     /// Deletes an event and the tasks linked to it. Returns how many tasks went with it.
     pub fn delete_event(&mut self, id: &str) -> Result<u32> {
         let now = self.now();
-        self.write(|w| events::delete(w, id, &now))
+        self.act(
+            |tasks: &u32| Note::on(Action::EventDeleted, "events", id).count("tasks", *tasks),
+            |w| events::delete(w, id, &now),
+        )
     }
 
     /// Brings back a deleted event and the tasks deleted with it.
     pub fn restore_event(&mut self, id: &str) -> Result<()> {
-        self.write(|w| events::restore(w, id))
+        self.act(
+            |()| Note::on(Action::EventRestored, "events", id),
+            |w| events::restore(w, id),
+        )
     }
 
     // Feeds.
@@ -491,23 +618,35 @@ impl Vault {
     /// [`Vault::feed_requests`] and [`Vault::record_feed`].
     pub fn create_feed(&mut self, new: &NewFeed) -> Result<Feed> {
         let now = self.now();
-        let id = self.write(|w| feeds::create(w, new, &now))?;
+        let id = self.act(
+            |id: &String| Note::on(Action::FeedCreated, "feeds", id),
+            |w| feeds::create(w, new, &now),
+        )?;
         feeds::get(&self.opened()?.conn, &id, &now)
     }
 
     pub fn update_feed(&mut self, id: &str, edit: &FeedEdit) -> Result<Feed> {
-        self.write(|w| feeds::update(w, id, edit))?;
+        self.act(
+            |()| Note::on(Action::FeedEdited, "feeds", id),
+            |w| feeds::update(w, id, edit),
+        )?;
         self.settle_reminders(Kind::External, id)?;
         feeds::get(&self.opened()?.conn, id, &self.now())
     }
 
     pub fn delete_feed(&mut self, id: &str) -> Result<()> {
         let now = self.now();
-        self.write(|w| feeds::delete(w, id, &now))
+        self.act(
+            |()| Note::on(Action::FeedDeleted, "feeds", id),
+            |w| feeds::delete(w, id, &now),
+        )
     }
 
     pub fn restore_feed(&mut self, id: &str) -> Result<()> {
-        self.write(|w| feeds::restore(w, id))
+        self.act(
+            |()| Note::on(Action::FeedRestored, "feeds", id),
+            |w| feeds::restore(w, id),
+        )
     }
 
     /// The feeds to fetch, with their addresses. The addresses are secrets:
@@ -543,7 +682,10 @@ impl Vault {
     /// Returns how many items were erased.
     pub fn purge_expired(&mut self) -> Result<u32> {
         let now = self.now();
-        self.write(|w| trash::purge_expired(w, &now))
+        self.act(
+            |erased: &u32| Note::new(Action::TrashPurged).count("items", *erased),
+            |w| trash::purge_expired(w, &now),
+        )
     }
 
     // Settings.
@@ -553,59 +695,44 @@ impl Vault {
     }
 
     pub fn set_theme(&mut self, theme: Theme) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_theme(&open.conn, theme)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_theme(conn, theme))
     }
 
     pub fn set_week_start(&mut self, week_start: WeekStart) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_week_start(&open.conn, week_start)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_week_start(conn, week_start))
     }
 
     /// Sets how many days before a deadline work on a task starts by default.
     pub fn set_lead_days(&mut self, days: u32) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_lead_days(&open.conn, days)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_lead_days(conn, days))
     }
 
     pub fn set_time_format(&mut self, time_format: TimeFormat) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_time_format(&open.conn, time_format)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_time_format(conn, time_format))
     }
 
     pub fn set_text_size(&mut self, text_size: TextSize) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_text_size(&open.conn, text_size)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_text_size(conn, text_size))
     }
 
     pub fn set_default_zone(&mut self, zone: Option<&str>) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_default_zone(&open.conn, zone)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_default_zone(conn, zone))
     }
 
     pub fn set_reminder_time(&mut self, time: &str) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_reminder_time(&open.conn, time)?;
-        reminders::settle_all(&open.conn, &self.now())?;
-        settings::load(&open.conn)
+        let now = self.now();
+        self.change_settings(|conn| {
+            settings::set_reminder_time(conn, time)?;
+            reminders::settle_all(conn, &now)
+        })
     }
 
     pub fn set_reminder_preset(&mut self, minutes: &[u32]) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_reminder_preset(&open.conn, minutes)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_reminder_preset(conn, minutes))
     }
 
     pub fn set_keep_running(&mut self, keep_running: bool) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_keep_running(&open.conn, keep_running)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_keep_running(conn, keep_running))
     }
 
     /// Whether closing the window should leave the app running. A vault that
@@ -617,9 +744,7 @@ impl Vault {
     }
 
     pub fn set_check_updates(&mut self, check_updates: bool) -> Result<Settings> {
-        let open = self.opened()?;
-        settings::set_check_updates(&open.conn, check_updates)?;
-        settings::load(&open.conn)
+        self.change_settings(|conn| settings::set_check_updates(conn, check_updates))
     }
 
     /// Whether Bydyk may look for a newer version by itself. Without an open
@@ -680,7 +805,9 @@ impl Vault {
                 "a backup cannot be saved over the database itself".into(),
             ));
         }
-        backups::copy(&self.opened()?.conn, &db_path, target)
+        backups::copy(&self.opened()?.conn, &db_path, target)?;
+        self.note(&Note::new(Action::BackupSaved).fact("file", &target.display()));
+        Ok(())
     }
 
     /// Makes today's backup in the backups folder if there is none yet.
@@ -709,6 +836,8 @@ impl Vault {
         }
         let key = open.root_key.clone();
         let device_id = settings::get(&open.conn, settings::DEVICE_ID)?;
+        // The log is this device's, not the backup's: it carries over.
+        let log = audit::take(&open.conn)?;
 
         let staged = self.data_dir.join("restore.tmp");
         let from_device = backups::stage(source, &staged, &key.database_key())?;
@@ -739,6 +868,12 @@ impl Vault {
             return Err(e);
         }
 
+        // The restore is done; a log that cannot be carried over does not undo it.
+        if let Err(e) = audit::put(&self.opened()?.conn, &log) {
+            log::warn!("could not carry the audit log over to the restored database: {e}");
+        }
+        self.note(&Note::new(Action::BackupRestored).fact("file", &source.display()));
+
         // The backup knows nothing of the reminders given since it was made;
         // those already past are not news.
         reminders::settle_all(&self.opened()?.conn, &now)
@@ -752,6 +887,66 @@ impl Vault {
         let value = edit(&mut Writer::new(&tx, &mut open.clock))?;
         tx.commit()?;
         Ok(value)
+    }
+
+    /// Runs edits like [`Vault::write`] and records them in the audit log in
+    /// the same transaction; `note` says what the action was, given what the
+    /// edits returned.
+    fn act<T>(
+        &mut self,
+        note: impl FnOnce(&T) -> Note,
+        edit: impl FnOnce(&mut Writer<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let now = self.now();
+        self.write(|w| {
+            let value = edit(w)?;
+            audit::record(w, note(&value), &now)?;
+            Ok(value)
+        })
+    }
+
+    /// Records an action that changed no synced data. It has already
+    /// happened by now, so a log that cannot be written is reported and does
+    /// not fail it.
+    fn note(&self, note: &Note) {
+        let written = self
+            .opened()
+            .and_then(|open| audit::record_plain(&open.conn, note, &self.now()));
+        if let Err(e) = written {
+            log::warn!("could not write to the audit log: {e}");
+        }
+    }
+
+    /// Records an unlock, after the failed attempts that came before it.
+    fn note_unlock(&mut self, action: Action) {
+        let failed = std::mem::take(&mut self.failed_unlocks);
+        if failed > 0 {
+            self.note(&Note::new(Action::UnlockFailed).fact("attempts", &failed));
+        }
+        self.note(&Note::new(action));
+    }
+
+    /// Counts an unlock attempt that failed because what was given was wrong.
+    fn count_failure(&mut self, error: &Error) {
+        if matches!(
+            error,
+            Error::WrongPassphrase | Error::InvalidRecoveryCode | Error::WrongKey
+        ) {
+            self.failed_unlocks = self.failed_unlocks.saturating_add(1);
+        }
+    }
+
+    /// Changes settings through `set` and records what changed.
+    fn change_settings(&mut self, set: impl FnOnce(&Connection) -> Result<()>) -> Result<Settings> {
+        let now = self.now();
+        let open = self.opened_mut()?;
+        let tx = open.conn.transaction()?;
+        let before = settings::load(&tx)?;
+        set(&tx)?;
+        let after = settings::load(&tx)?;
+        audit::record_settings(&tx, &before, &after, &now)?;
+        tx.commit()?;
+        Ok(after)
     }
 
     fn database_exists(&self) -> bool {
@@ -813,6 +1008,14 @@ impl Vault {
                 trash::RETENTION_DAYS
             ),
             Err(e) => log::warn!("could not empty old items from the Trash: {e}"),
+        }
+        match audit::prune(&self.opened()?.conn, &self.now()) {
+            Ok(0) => {}
+            Ok(pruned) => log::info!(
+                "deleted {pruned} audit log entries older than {} days",
+                audit::RETENTION_DAYS
+            ),
+            Err(e) => log::warn!("could not prune the audit log: {e}"),
         }
         Ok(())
     }

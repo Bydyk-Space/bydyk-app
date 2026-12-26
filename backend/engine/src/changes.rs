@@ -150,11 +150,32 @@ pub enum Outcome {
 pub struct Writer<'a> {
     tx: &'a Transaction<'a>,
     clock: &'a mut Clock,
+    edits: Vec<Edit>,
+}
+
+/// One cell written through a [`Writer`], with its value before and after,
+/// for the audit log.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Edit {
+    pub(crate) table: &'static str,
+    pub(crate) row_id: String,
+    pub(crate) column: &'static str,
+    pub(crate) before: Json,
+    pub(crate) after: Json,
 }
 
 impl<'a> Writer<'a> {
     pub fn new(tx: &'a Transaction<'a>, clock: &'a mut Clock) -> Self {
-        Self { tx, clock }
+        Self {
+            tx,
+            clock,
+            edits: Vec::new(),
+        }
+    }
+
+    /// The cells written so far whose value changed, in order.
+    pub(crate) fn edits(&self) -> &[Edit] {
+        &self.edits
     }
 
     /// The transaction, for reading what the edits should be based on.
@@ -165,6 +186,17 @@ impl<'a> Writer<'a> {
     /// Sets fields on a row, creating the row if it does not exist yet.
     pub fn set(&mut self, table: &str, row_id: &str, fields: &[(&str, Json)]) -> Result<()> {
         for (column, value) in fields {
+            let (table_name, column_name) = checked_names(table, column)?;
+            let before = cell(self.tx, table_name, row_id, column_name)?;
+            if before != stored(value) {
+                self.edits.push(Edit {
+                    table: table_name,
+                    row_id: row_id.to_string(),
+                    column: column_name,
+                    before,
+                    after: value.clone(),
+                });
+            }
             let change = Change {
                 hlc: self.clock.tick(),
                 table: table.to_string(),
@@ -244,6 +276,43 @@ fn apply(tx: &Transaction<'_>, change: &Change) -> Result<Outcome> {
         params![sql_value, change.row_id],
     )?;
     Ok(Outcome::Applied)
+}
+
+/// A value as it reads back once stored: a flag is kept as 0 or 1.
+fn stored(value: &Json) -> Json {
+    match value {
+        Json::Bool(flag) => Json::from(i64::from(*flag)),
+        other => other.clone(),
+    }
+}
+
+/// A cell's current value as JSON. A row that does not exist yet is created
+/// first, so a new row's cells start from the schema's defaults and only
+/// what differs from them counts as changed.
+fn cell(
+    tx: &Transaction<'_>,
+    table: &'static str,
+    row_id: &str,
+    column: &'static str,
+) -> Result<Json> {
+    tx.execute(
+        &format!("INSERT OR IGNORE INTO {table} (id) VALUES (?1)"),
+        params![row_id],
+    )?;
+    let value: SqlValue = tx.query_row(
+        &format!("SELECT {column} FROM {table} WHERE id = ?1"),
+        params![row_id],
+        |row| row.get(0),
+    )?;
+    Ok(match value {
+        SqlValue::Null => Json::Null,
+        SqlValue::Integer(integer) => Json::from(integer),
+        SqlValue::Real(real) => Json::from(real),
+        SqlValue::Text(text) => Json::from(text),
+        SqlValue::Blob(_) => {
+            return Err(Error::Internal(format!("{table}.{column} holds a blob")));
+        }
+    })
 }
 
 /// Returns the registry's own `&'static str` names, so only those reach SQL text.

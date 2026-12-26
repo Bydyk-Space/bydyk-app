@@ -40,6 +40,7 @@ fn bridge() -> Builder<tauri::Wry> {
             commands::recovery_code,
             commands::save_recovery_code,
             commands::acknowledge_recovery_code,
+            commands::activity,
             commands::backups,
             commands::save_backup,
             commands::pick_backup,

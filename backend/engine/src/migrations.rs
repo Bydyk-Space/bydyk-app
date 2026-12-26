@@ -53,6 +53,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "home",
         sql: include_str!("../migrations/0002_home.sql"),
     },
+    Migration {
+        version: 3,
+        name: "audit_log",
+        sql: include_str!("../migrations/0003_audit_log.sql"),
+    },
 ];
 
 const BACKUPS_TO_KEEP: usize = 5;
@@ -375,5 +380,20 @@ mod tests {
         assert_eq!(logged(&conn, "spaces"), [r#""Inbox""#, r#""In tray""#]);
         assert_eq!(name_of(&conn, "tags"), "Home");
         assert_eq!(logged(&conn, "tags"), [r#""Old""#, r#""Home""#]);
+    }
+
+    /// A 0.1.x database keeps its data and gets an empty audit log.
+    #[test]
+    fn a_database_from_before_the_audit_log_gets_an_empty_one() {
+        let fixture = Fixture::new();
+        let mut conn = fixture.open();
+        fixture.migrate(&mut conn, &MIGRATIONS[..2]).expect("to v2");
+
+        fixture.migrate(&mut conn, MIGRATIONS).expect("to latest");
+        assert_eq!(name_of(&conn, "spaces"), "Home");
+        let entries: i64 = conn
+            .query_row("SELECT count(*) FROM audit_log", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(entries, 0);
     }
 }

@@ -221,6 +221,7 @@ pub(crate) fn purge_expired(writer: &mut Writer<'_>, now: &Now) -> Result<u32> {
         ];
         writer.set("tasks", &id, &blank)?;
         forget_history(writer.tx(), "tasks", &id)?;
+        crate::audit::forget(writer.tx(), "tasks", &id)?;
         erased = erased.saturating_add(1);
     }
     for id in expired(writer.tx(), "events", cutoff)? {
@@ -237,6 +238,7 @@ pub(crate) fn purge_expired(writer: &mut Writer<'_>, now: &Now) -> Result<u32> {
         ];
         writer.set("events", &id, &blank)?;
         forget_history(writer.tx(), "events", &id)?;
+        crate::audit::forget(writer.tx(), "events", &id)?;
         erased = erased.saturating_add(1);
     }
     for id in expired(writer.tx(), "feeds", cutoff)? {
@@ -247,6 +249,7 @@ pub(crate) fn purge_expired(writer: &mut Writer<'_>, now: &Now) -> Result<u32> {
         ];
         writer.set("feeds", &id, &blank)?;
         forget_history(writer.tx(), "feeds", &id)?;
+        crate::audit::forget(writer.tx(), "feeds", &id)?;
         crate::feeds::forget_fetched(writer.tx(), &id)?;
         erased = erased.saturating_add(1);
     }
@@ -257,6 +260,7 @@ pub(crate) fn purge_expired(writer: &mut Writer<'_>, now: &Now) -> Result<u32> {
             &[("name", json!("")), ("purged_at", purged.clone())],
         )?;
         forget_history(writer.tx(), "spaces", &id)?;
+        crate::audit::forget(writer.tx(), "spaces", &id)?;
         erased = erased.saturating_add(1);
     }
     Ok(erased)

@@ -3,6 +3,7 @@
   import { commands } from "#lib/bindings.ts";
   import type { Backups, TextSize, Theme, TimeFormat, WeekStart } from "#lib/bindings.ts";
   import { localToday, shortDate, systemZone } from "#lib/dates.ts";
+  import ActivityLog from "./ActivityLog.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Segments from "./Segments.svelte";
   import RemindersField from "./RemindersField.svelte";
@@ -24,6 +25,7 @@
     { value: "datetime", label: "Date & time" },
     { value: "reminders", label: "Reminders" },
     { value: "backups", label: "Backups" },
+    { value: "activity", label: "Activity" },
     ...(app.update ? [{ value: "updates", label: "Updates" }] : []),
   ]);
   let tab = $state("general");
@@ -195,11 +197,11 @@
          jump when another is picked. -->
     <Tabs.Root bind:value={tab} class="min-h-[32rem] min-w-0 gap-5">
       <Tabs.List class="w-full" aria-label="Settings sections">
-        <!-- In a narrow window each tab is as wide as its label needs, since
-             five equal ones would not hold the longer labels. -->
+        <!-- Each tab is as wide as its label needs, since equal ones would
+             not hold the longer labels; in a narrow window the text is smaller. -->
         {#each tabs as each (each.value)}
           <Tabs.Trigger
-            class="min-w-0 max-sm:flex-auto max-sm:px-1 max-sm:text-[11px]"
+            class="min-w-0 flex-auto px-1.5 max-sm:px-1 max-sm:text-[11px]"
             value={each.value}
           >
             {each.label}
@@ -380,6 +382,10 @@
             <Button variant="outline" size="sm" onclick={pickBackup}>Restore from a backup…</Button>
           </div>
         </div>
+      </Tabs.Content>
+
+      <Tabs.Content class="grid min-w-0 content-start gap-5" value="activity">
+        <ActivityLog />
       </Tabs.Content>
 
       {#if app.update}

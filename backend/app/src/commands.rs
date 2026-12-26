@@ -10,6 +10,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 use engine::agenda::Calendar;
+use engine::audit::Activity;
 use engine::backups::Backups;
 use engine::events::{ConferenceStatus, Event, EventEdit, NewEvent};
 use engine::feeds::{Feed, FeedEdit, NewFeed, Which};
@@ -116,7 +117,7 @@ pub(crate) fn save_recovery_code(
     state: State<'_, AppState>,
 ) -> CommandResult<Option<String>> {
     // Fail before showing a dialog if there is nothing to save.
-    state.vault().recovery_code()?;
+    state.vault().require_unlocked()?;
 
     let Some(chosen) = app
         .dialog()
@@ -135,6 +136,17 @@ pub(crate) fn save_recovery_code(
     state.vault().save_recovery_code(&path)?;
     log::info!("recovery code saved to a file");
     Ok(Some(path.display().to_string()))
+}
+
+/// The audit log, newest first: up to `limit` entries older than the one
+/// with id `before`, or the latest.
+#[tauri::command(async)]
+pub(crate) fn activity(
+    state: State<'_, AppState>,
+    before: Option<u32>,
+    limit: u32,
+) -> CommandResult<Vec<Activity>> {
+    Ok(state.vault().activity(before, limit)?)
 }
 
 /// Where the automatic backups are kept and how recent the newest is.

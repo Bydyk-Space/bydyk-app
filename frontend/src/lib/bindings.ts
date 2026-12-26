@@ -31,6 +31,11 @@ export const commands = {
 	saveRecoveryCode: (options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("save_recovery_code", undefined, options)),
 	/** Records that the user has saved the recovery code. */
 	acknowledgeRecoveryCode: (options?: InvokeOptions) => typedError<Status, CommandError>(__TAURI_INVOKE("acknowledge_recovery_code", undefined, options)),
+	/**
+	 * The audit log, newest first: up to `limit` entries older than the one
+	 * with id `before`, or the latest.
+	 */
+	activity: (before: number | null, limit: number, options?: InvokeOptions) => typedError<Activity[], CommandError>(__TAURI_INVOKE("activity", { before, limit }, options)),
 	/** Where the automatic backups are kept and how recent the newest is. */
 	backups: (options?: InvokeOptions) => typedError<Backups, CommandError>(__TAURI_INVOKE("backups", undefined, options)),
 	/**
@@ -268,6 +273,35 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  What was done. Stored by its name, so a variant is never renamed. */
+export type Action = "vaultCreated" | "unlockedWithPassphrase" | "unlockedWithRecoveryCode" | 
+/**
+ *  Attempts with a wrong passphrase or recovery code, recorded with the
+ *  next unlock that worked (before it, there is no open log to write to).
+ */
+"unlockFailed" | "recoveryCodeShown" | "recoveryCodeSaved" | "recoveryCodeAcknowledged" | "backupSaved" | "backupRestored" | "settingsChanged" | "spaceCreated" | "spaceEdited" | "spaceDeleted" | "spaceRestored" | "spaceShown" | "spaceHidden" | "tagCreated" | "tagEdited" | "tagDeleted" | "tagRestored" | "taskCreated" | "taskEdited" | "taskCompleted" | "taskReopened" | "taskDeleted" | "taskRestored" | "eventCreated" | "eventEdited" | "eventDeleted" | "eventRestored" | "feedCreated" | "feedEdited" | "feedDeleted" | "feedRestored" | 
+/**  Bydyk erased the content of items in the Trash past their time. */
+"trashPurged";
+
+/**  An entry of the log, ready to show. */
+export type Activity = {
+	/**  Later entries have higher ids. */
+	id: number,
+	/**  `YYYY-MM-DD` and `HH:MM` in the user's time zone. */
+	date: string,
+	time: string,
+	action: Action,
+	/**
+	 *  The item's title or name at the time. Empty for an action on no item,
+	 *  and once the item's content has been erased.
+	 */
+	title: string,
+	/**  The fields the action changed, as their database columns name them. */
+	changes: FieldChange[],
+	/**  Anything else worth knowing, such as how many tasks went with a space. */
+	facts: Fact[],
+};
+
 /**  What the user is told about backups. */
 export type Backups = {
 	/**  Where the automatic backups are kept. */
@@ -481,6 +515,11 @@ export type ExternalEvent = {
 	response?: Response | null,
 };
 
+export type Fact = {
+	name: string,
+	value: string,
+};
+
 /**  A subscription and how its last fetch went. */
 export type Feed = {
 	id: string,
@@ -530,6 +569,13 @@ export type FeedEdit = {
 	 *  `None` for no reminders.
 	 */
 	reminder?: number | null,
+};
+
+export type FieldChange = {
+	field: string,
+	/**  The value as text; `None` for no value. */
+	before?: string | null,
+	after?: string | null,
 };
 
 /**

@@ -5,6 +5,7 @@
 //! [`keystore::KeyStore`] and a data directory, and drives a [`vault::Vault`].
 
 pub mod agenda;
+pub mod audit;
 pub mod backups;
 pub mod changes;
 pub mod dates;

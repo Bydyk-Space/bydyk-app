@@ -6,6 +6,7 @@
 import type { Page } from "@playwright/test";
 
 import type {
+  Activity,
   Backups,
   Day,
   Entry,
@@ -107,6 +108,7 @@ export const UPDATE_FAILS = "GitHub could not be reached; you may be offline.";
  * that have something on them; every other day asked for is empty. `update`
  * is what the updater reports; without it, updating is not offered, as in a
  * development build. Installing an update always fails with `UPDATE_FAILS`.
+ * `activity` is the audit log, newest first.
  */
 export async function mockBackend(
   page: Page,
@@ -115,11 +117,18 @@ export async function mockBackend(
     days,
     settings: chosen = settings,
     update = null,
-  }: { today: string; days: Day[]; settings?: Settings; update?: UpdateStatus | null },
+    activity = [],
+  }: {
+    today: string;
+    days: Day[];
+    settings?: Settings;
+    update?: UpdateStatus | null;
+    activity?: Activity[];
+  },
 ) {
   const status: Status = { state: "ready", recoveryCodeAcknowledged: true };
   await page.addInitScript(
-    ({ today, days, settings, spaces, status, update, backups, updateFails }) => {
+    ({ today, days, settings, spaces, status, update, backups, updateFails, activity }) => {
       const entriesOn = new Map(days.map((day) => [day.date, day.entries]));
       const two = (value: number) => String(value).padStart(2, "0");
       let current = settings;
@@ -129,6 +138,10 @@ export async function mockBackend(
         list_spaces: () => spaces,
         missed_reminders: () => [],
         backups: () => backups,
+        activity: ({ before, limit }) =>
+          activity
+            .filter((entry) => before === null || entry.id < (before as number))
+            .slice(0, limit as number),
         // As in a development build: not something the app can set.
         start_at_login: () => null,
         update_status: () => update,
@@ -201,6 +214,7 @@ export async function mockBackend(
       update,
       backups,
       updateFails: UPDATE_FAILS,
+      activity,
     },
   );
 }

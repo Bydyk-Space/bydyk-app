@@ -173,6 +173,18 @@ Decided 18 December 2026.
 - Not built yet: restoring a backup on a fresh installation with the recovery code (part of first-run onboarding).
 - There is no plain-format export (dropped 18 December 2026): the encrypted backup is the only copy Bydyk makes.
 
+## Activity (audit log)
+
+Decided 25 December 2026, for 0.2.0.
+
+- Bydyk records what the user does, one entry per action: creating, editing, completing, deleting and restoring tasks, events, spaces, tags and linked calendars; showing or hiding a space; changing settings; saving and restoring backups; setting up, unlocking (and the failed attempts before it) and showing, saving or confirming the recovery code. Bydyk erasing old items from the Trash is recorded too.
+- Looking at things is not recorded, nor are moves within a list (manual order), fetching linked calendars, or daily backups.
+- An edit lists each field it changed with its value before and after, references (space, event, tags) by name. Something added lists what it was given. A deletion says what went with it, such as the tasks of a deleted space. A linked calendar's address is a secret, so only its host is kept.
+- An entry about something already done (an unlock, a saved backup, a restore) never fails it: if the log cannot be written, that is reported in the diagnostics log.
+- The log is in the encrypted database, written in the same transaction as the change it describes. It is device-local and never synced. Restoring a backup keeps this device's log, and the restore is recorded in it.
+- Entries are kept for a year. When an item's content is erased from the Trash, the title and values its entries hold are erased too; the entries themselves stay, saying an erased item was acted on.
+- Settings has an Activity tab: the log newest first, by day, a page at a time. There is no search or export yet.
+
 ## Reminders and background behaviour
 
 Decided 16 December 2026.

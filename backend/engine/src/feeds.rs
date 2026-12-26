@@ -653,7 +653,7 @@ fn clean_url(url: &str) -> Result<String> {
 
 /// The server part of an address, without any user name or port: the one
 /// piece of it that is safe to show.
-fn host_of(url: &str) -> &str {
+pub(crate) fn host_of(url: &str) -> &str {
     let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = after_scheme
         .split(['/', '?', '#'])
