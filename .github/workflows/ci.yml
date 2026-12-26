@@ -1,17 +1,17 @@
 name: CI
 
 on:
+  pull_request:
   push:
     branches:
       - main
-  pull_request:
   schedule:
     # Mondays 06:00 UTC: catch advisories published against unchanged dependencies.
     - cron: "0 6 * * 1"
 
 concurrency:
-  group: ci-${{ github.ref }}
   cancel-in-progress: true
+  group: ci-${{ github.ref }}
 
 permissions:
   contents: read
@@ -26,8 +26,8 @@ jobs:
           fetch-depth: 0
 
       # Any 3.15 release; the newest the runner has.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        id: python
+      - id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
 
@@ -89,8 +89,8 @@ jobs:
   # every release; nothing builds for Windows until it is released there. The
   # frontend and Rust checks run side by side.
   frontend:
-    name: Frontend
     if: github.event_name != 'schedule'
+    name: Frontend
     runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,12 +145,12 @@ jobs:
         run: pnpm test:ui
 
   rust:
-    name: Rust
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-26.04-arm
     env:
       # What Tauri needs to build on Linux.
       LINUX_PACKAGES: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+    if: github.event_name != 'schedule'
+    name: Rust
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

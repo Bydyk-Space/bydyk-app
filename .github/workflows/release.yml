@@ -13,22 +13,23 @@ on:
       - "v[0-9]+.[0-9]+.[0-9]+"
 
 concurrency:
-  group: release
   cancel-in-progress: false
+  group: release
 
 permissions:
   contents: read
 
 jobs:
-  macos:
+  build:
     environment: release
     name: Build and publish
-    runs-on: blacksmith-6vcpu-macos-27
-    permissions:
-      contents: write
     outputs:
       sha256: ${{ steps.dmg.outputs.sha256 }}
       version: ${{ steps.version.outputs.version }}
+    permissions:
+      contents: write
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -173,10 +174,10 @@ jobs:
             "Bydyk_${VERSION}_SHA256.txt" latest.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
-  homebrew:
+  cask:
     environment: release
     name: Update the Homebrew cask
-    needs: macos
+    needs: build
     runs-on: ubuntu-26.04-arm
     steps:
       # A GitHub App of the org, installed on its homebrew-tap repository only,
@@ -202,8 +203,8 @@ jobs:
         env:
           BOT: ${{ steps.token.outputs.app-slug }}[bot]
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          SHA256: ${{ needs.macos.outputs.sha256 }}
-          VERSION: ${{ needs.macos.outputs.version }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           sed -i -E \
             -e "s/^  version \".*\"$/  version \"$VERSION\"/" \

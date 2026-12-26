@@ -70,7 +70,7 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
      app's code signature and that no build machine paths are in the binary, verifies the update
      archive's signature with `backend/tools` the way the app's updater will (against the public
      key in `tauri.conf.json`, and for the version being released), writes `latest.json`, creates
-     the release as a draft with all three files and then publishes it.
+     the release as a draft with all the files and then publishes it.
    - **Update the Homebrew cask:** writes the new version and the `.dmg`'s checksum into
      `Casks/bydyk.rb` and commits it to the tap as `bydyk-bot`.
 
@@ -79,7 +79,7 @@ carried over. Users' databases are upgraded at launch, after a backup copy is ta
 
 ## Checking a release
 
-- The release page lists the three files.
+- The release page lists the six files.
 - The updater sees it:
 
   ```sh
